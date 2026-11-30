@@ -123,6 +123,11 @@ bun run check      # typecheck, build, tests, web-ext lint
 - Snap and Flatpak builds of Firefox look for native messaging in a different place, and aren't supported yet.
 - Windows and macOS support is written, but so far it's only been tested on Linux.
 
+## Thanks
+
+- [Firefox MCP Connect](https://github.com/thriftshoppin/claude-firefox-bridge) by thriftshoppin, which this project started from.
+- [claude-in-firefox](https://github.com/llyfn/claude-in-firefox) by Taeyun Eom, for ideas behind several browser features.
+
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE)
