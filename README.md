@@ -16,14 +16,34 @@ The add-on's setup page walks through the same steps and shows live status.
 
 | Folder | What |
 |---|---|
-| `extension/` | The Firefox add-on (Manifest V2) |
-| `connector/` | The `claude-for-firefox` npm package: MCP server, native messaging host, installer |
+| `extension/` | The Firefox add-on (Manifest V2): TypeScript in `src/`, manifest, pages and icons in `static/` |
+| `connector/` | The `claude-for-firefox` npm package: MCP server, native messaging host, installer (TypeScript in `src/`) |
 
 ```
 Claude Code ── MCP (stdio) ──▶ connector ── local socket ──▶ native host ── native messaging ──▶ add-on
 ```
 
-Develop: `cd connector && npm test`, and load `extension/manifest.json` from `about:debugging`.
+## Develop
+
+Needs [Bun](https://bun.sh) and Node.js 18+.
+
+```
+bun install
+bun run check      # typecheck, build, tests, web-ext lint
+```
+
+Then load `extension/build/manifest.json` from `about:debugging` (This Firefox, Load Temporary Add-on). `bun run dev` in `extension/` rebuilds the add-on when a file changes.
+
+## Building the add-on from source
+
+The add-on in `extension/build/` is generated from `extension/src/` (TypeScript) and `extension/static/`. The scripts are bundled one file per entry with `bun build`, not minified.
+
+```
+bun install
+bun run build      # output: extension/build
+```
+
+To make the package for upload, run `bunx web-ext build --source-dir extension/build` from `extension/`.
 
 ## License
 

@@ -4,3 +4,4 @@ node_modules/
 extension/build/
 *.xpi
 .web-extension-id
+web-ext-artifacts/
