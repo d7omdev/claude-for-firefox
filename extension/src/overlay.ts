@@ -8,6 +8,8 @@
   const BAR_PRESS_GAP_MS = 1000;
   const FILLET = 14;
   const EASE_OUT = "cubic-bezier(.22,1,.36,1)";
+  const SPRING = "cubic-bezier(.34,1.45,.64,1)";
+  const LOGO_W = 40;
   const ASK_ARM_MS = 600;
   const MAX_MOVE_MS = 1100;
   const ORANGE = "#D97757";
@@ -27,6 +29,7 @@
   let barDeny!: HTMLElement;
   let barDot!: HTMLElement;
   let barMin!: HTMLElement;
+  let barBody!: HTMLElement;
   let barFillL!: HTMLElement;
   let barFillR!: HTMLElement;
   let collapsed = false;
@@ -50,7 +53,12 @@
     const path = svg.appendChild(document.createElementNS(NS, "path"));
     for (const [k, v] of Object.entries(pathAttrs)) path.setAttribute(k, v);
   };
-  const play = (el: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions): Animation | null => { try { return el.animate(frames, opts); } catch { return null; } };
+  // Firefox's Xray wrappers stop page-side code (element.animate) from reading add-on objects, so the keyframes and
+  // options are cloned into the page first; without this every animation silently threw. Chromium has no cloneInto.
+  const toPage = <T,>(v: T): T => (typeof cloneInto === "function" ? cloneInto(v, window) : v);
+  const play = (el: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions): Animation | null => {
+    try { return el.animate(toPage(frames), toPage(opts)); } catch { return null; }
+  };
 
   function mount(): HTMLElement {
     if (host && host.isConnected && wrap) return wrap;
@@ -247,18 +255,20 @@
     const fillet = { position: "absolute", bottom: "0", width: `${FILLET}px`, height: `${FILLET}px`, "pointer-events": "none" };
     barFillL = make(bar, "span", { ...fillet, left: `-${FILLET}px` });
     barFillR = make(bar, "span", { ...fillet, right: `-${FILLET}px` });
-    barDot = make(bar, "span", { width: "16px", height: "16px", display: "flex", flex: "none" });
+    // The bar's width morphs; this row clips its contents meanwhile so text never spills past the shape.
+    barBody = make(bar, "div", { display: "flex", "align-items": "center", gap: "10px", flex: "1", "min-width": "0", overflow: "hidden" });
+    barDot = make(barBody, "span", { width: "16px", height: "16px", display: "flex", flex: "none" });
     svgIcon(barDot, [16, 16], "0 0 24 24", { d: CLAUDE_MARK, fill: ORANGE });
-    barLabel = make(bar, "span", {});
-    barButton = make(bar, "button", {
+    barLabel = make(barBody, "span", {});
+    barButton = make(barBody, "button", {
       all: "unset", cursor: "pointer", padding: "7px 14px", "border-radius": "999px", color: "#fff",
       font: "600 13px/1 system-ui,sans-serif", background: ORANGE,
     });
-    barDeny = make(bar, "button", {
+    barDeny = make(barBody, "button", {
       all: "unset", cursor: "pointer", padding: "7px 14px", "border-radius": "999px", color: "inherit",
       font: "600 13px/1 system-ui,sans-serif", "box-shadow": `inset 0 0 0 1.5px ${ORANGE}`, display: "none",
     });
-    barMin = make(bar, "button", {
+    barMin = make(barBody, "button", {
       all: "unset", cursor: "pointer", width: "26px", height: "26px", display: "flex", "align-items": "center",
       "justify-content": "center", "border-radius": "999px", font: "600 16px/1 system-ui,sans-serif", color: "inherit", opacity: ".65",
     });
@@ -314,6 +324,7 @@
     const bg = night ? "#1f1d1b" : "#fffaf5";
     const resized = barShown && collapsed !== barWasCollapsed;
     barWasCollapsed = collapsed;
+    const fromW = barShown ? el.getBoundingClientRect().width : LOGO_W;
     css(el, {
       display: "flex", background: bg, color: night ? "#f3efe9" : "#2a2118",
       "box-shadow": night ? "0 -6px 20px rgba(0,0,0,.5)" : "0 -6px 20px rgba(60,35,20,.16)",
@@ -331,22 +342,44 @@
     css(barDeny, { display: mode === "ask" && !collapsed ? "inline-block" : "none" });
     css(barButton, { background: mode === "stopped" ? (night ? "#4a423b" : "#2a2118") : ORANGE });
     if (!barShown) slideBar(el, true);
-    else if (resized && !reduced) play(el, [{ opacity: 0.4, transform: "translateX(-50%) scale(.92)" }, { opacity: 1, transform: "translateX(-50%) scale(1)" }], { duration: 180, easing: EASE_OUT });
+    else if (resized && !reduced) {
+      const toW = el.getBoundingClientRect().width;
+      play(el, [{ width: `${fromW}px` }, { width: `${toW}px` }], { duration: 380, easing: SPRING });
+      fadeText([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: EASE_OUT });
+    }
     if (mode === "active") barTimer = setTimeout(renderBar, Math.max(50, until - wallNow()) + 20);
   }
 
-  // Rises out of the bottom edge and sinks back into it.
+  // The logo stays put while the words and buttons fade, so the blob always shows whose bar it is.
+  function fadeText(frames: Keyframe[], opts: KeyframeAnimationOptions): void {
+    for (const part of [barLabel, barButton, barDeny, barMin]) play(part, frames, opts);
+  }
+
+  // Dynamic-Island style: rises out of the edge as a logo-sized blob, then stretches into the bar; leaving reverses it.
   function slideBar(el: HTMLElement, show: boolean): void {
     if (show === barShown) return;
     barShown = show;
-    const down = { transform: "translateX(-50%) translateY(110%)" };
-    const up = { transform: "translateX(-50%) translateY(0)" };
+    const down = "translateX(-50%) translateY(110%)";
+    const up = "translateX(-50%) translateY(0)";
     if (show) {
       css(el, { display: "flex" });
-      if (!reduced) play(el, [down, up], { duration: 260, easing: EASE_OUT });
+      if (reduced) return;
+      const toW = el.getBoundingClientRect().width;
+      play(el, [
+        { transform: down, width: `${LOGO_W}px`, easing: EASE_OUT },
+        { transform: up, width: `${LOGO_W}px`, offset: 0.35, easing: SPRING },
+        { transform: up, width: `${toW}px` },
+      ], { duration: 620 });
+      fadeText([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], { duration: 620, easing: "ease-out" });
       return;
     }
-    const anim = reduced ? null : play(el, [up, down], { duration: 200, easing: "cubic-bezier(.4,0,1,1)" });
+    const fromW = el.getBoundingClientRect().width;
+    const anim = reduced ? null : play(el, [
+      { transform: up, width: `${fromW}px`, easing: "cubic-bezier(.4,0,.2,1)" },
+      { transform: up, width: `${LOGO_W}px`, offset: 0.55, easing: "cubic-bezier(.4,0,1,1)" },
+      { transform: down, width: `${LOGO_W}px` },
+    ], { duration: 480 });
+    if (!reduced) fadeText([{ opacity: 1 }, { opacity: 0, offset: 0.3 }, { opacity: 0 }], { duration: 480 });
     const hide = (): void => { if (!barShown) css(el, { display: "none" }); };
     if (anim) anim.onfinish = hide; else hide();
   }

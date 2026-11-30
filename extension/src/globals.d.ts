@@ -31,4 +31,5 @@ interface Window {
 }
 
 /** Firefox content-script global: defines a function on a page object so page code can call it. */
+declare function cloneInto<T>(obj: T, target: object, options?: { cloneFunctions?: boolean }): T;
 declare function exportFunction<T extends (...args: never[]) => unknown>(fn: T, target: object, options?: { defineAs?: string }): T;
