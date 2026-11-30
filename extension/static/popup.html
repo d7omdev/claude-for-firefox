@@ -22,6 +22,13 @@
     <button class="btn primary" id="resume" type="button">Resume</button>
   </div>
 
+  <section id="permBox" aria-labelledby="permTitle">
+    <h2 id="permTitle">Tabs Claude may use</h2>
+    <ul id="pending" class="tabs"></ul>
+    <ul id="allowed" class="tabs"></ul>
+    <p id="permEmpty" class="empty-note">None. Claude asks before acting in one of your tabs.</p>
+  </section>
+
   <div class="actions">
     <a class="btn primary" id="setup" href="setup.html" target="_blank">Setup &amp; help</a>
     <button class="btn" id="copy" type="button">Copy install command</button>
@@ -36,7 +43,7 @@
     <a href="#" id="opts">Advanced</a>
   </div>
 
-  <h2>Recent actions</h2>
+  <h2 id="auditTitle">Recent actions</h2>
   <ol id="audit"></ol>
   <script src="popup.js"></script>
 </body>

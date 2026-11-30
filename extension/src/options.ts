@@ -40,6 +40,10 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.localEnabled) { enabledBox.checked = !!changes.localEnabled.newValue; showFolders(); }
 });
 
+const askBox = $<HTMLInputElement>("askBeforeActing");
+browser.storage.local.get("askBeforeActing").then(({ askBeforeActing }) => { askBox.checked = askBeforeActing !== false; });
+askBox.addEventListener("change", () => { browser.storage.local.set({ askBeforeActing: askBox.checked }); });
+
 const modeInputs = document.querySelectorAll<HTMLInputElement>("input[name=dialogMode]");
 browser.storage.local.get("dialogMode").then(({ dialogMode }) => {
   const mode = isDialogMode(dialogMode) ? dialogMode : DEFAULT_DIALOG_MODE;

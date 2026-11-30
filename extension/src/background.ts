@@ -3,6 +3,8 @@ import type { AuditEntry, BridgeStatus, HostProblem } from "./setup";
 import { createNetworkLog, statusProblem, type NetEvent, type NetworkQuery } from "./lib/network";
 import { loadUploads } from "./lib/upload";
 import { originOf } from "./lib/origin";
+import { createApprovals } from "./lib/approval";
+import { ACTING_ON_TAB, createPrompter, refusalFor } from "./lib/ask";
 import { STOPPED_MESSAGE, applyStopAction, isStopAction, stopRefusal } from "./lib/stop";
 import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, TOAST_GAP_MS, DEFAULT_DIALOG_MODE, createReportLimiter, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
 
@@ -20,12 +22,20 @@ let problem: HostProblem = "";
 let lastError = "";
 let dialogMode: DialogMode = DEFAULT_DIALOG_MODE;
 let stopped = false;
+let askBeforeActing = true;
+let askAttention = false;
+
+const approvals = createApprovals();
+const FOLLOW_MAX_MS = 20000;
+const followTimers = new Map<number, ReturnType<typeof setTimeout>>();
+let askShown = new Set<number>();
 
 // ---------------- badge / status ----------------
 function setBadge(): void {
   let text: string, color: string;
   if (!enabled) { text = "OFF"; color = "#808080"; }
   else if (stopped) { text = "STOP"; color = "#c0392b"; }
+  else if (askAttention) { text = "ASK"; color = "#d97757"; }
   else if (connected) { text = "ON"; color = "#1a9c3a"; }
   else { text = "…"; color = "#c98a00"; }
   browser.browserAction.setBadgeText({ text });
@@ -96,7 +106,7 @@ function connect(): void {
   port = p;
   p.onMessage.addListener(onHostMessage);
   p.onDisconnect.addListener(onHostGone);
-  p.postMessage({ type: "hello", version: browser.runtime.getManifest().version, stopped });
+  p.postMessage({ type: "hello", version: browser.runtime.getManifest().version, stopped, ask: askBeforeActing });
 }
 
 function onHostMessage(msg: { type?: string; id?: number | null; cmd?: unknown; args?: CmdArgs } | null): void {
@@ -132,14 +142,20 @@ async function loadSettings(): Promise<void> {
   enabled = st.enabled !== undefined ? !!st.enabled : true;
   const { dialogMode: mode } = await browser.storage.local.get("dialogMode");
   dialogMode = isDialogMode(mode) ? mode : DEFAULT_DIALOG_MODE;
+  const { askBeforeActing: ask } = await browser.storage.local.get("askBeforeActing");
+  askBeforeActing = ask !== false;
   browser.storage.local.remove(["token", "port"]).catch(() => {});
 }
 
 browser.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== "local" || !("enabled" in changes || "dialogMode" in changes)) return;
+  if (area !== "local" || !("enabled" in changes || "dialogMode" in changes || "askBeforeActing" in changes)) return;
   await loadSettings();
+  if ("askBeforeActing" in changes) {
+    try { port?.postMessage({ type: "ask_mode", ask: askBeforeActing }); } catch { /* the helper learns it from the next hello */ }
+    if (!askBeforeActing) prompter.settleAll("allow");
+  }
   if (!("enabled" in changes)) return;
-  if (!enabled) { await stopDialogs(); setStopped(false); }
+  if (!enabled) { await stopDialogs(); setStopped(false); prompter.settleAll("cancel"); approvals.clear(); }
   await syncHooks();
   syncNetwork();
   disconnect();
@@ -211,8 +227,77 @@ async function stopDialogs(): Promise<void> {
 }
 
 const tellBar = (tabId: number): void => {
-  browser.tabs.sendMessage(tabId, { __claudeBar: true, until: agentActive.get(tabId) ?? 0, stopped }, { frameId: 0 }).catch(() => {});
+  browser.tabs.sendMessage(tabId, { __claudeBar: true, until: agentActive.get(tabId) ?? 0, stopped, ask: prompter.has(tabId) }, { frameId: 0 }).catch(() => {});
 };
+
+// ---------------- per-tab permission ----------------
+// Claude may read any tab. Acting needs the user's OK unless Claude opened the tab (or it was opened from one).
+let shownPending = new Set<number>();
+
+async function refreshAsk(): Promise<void> {
+  const now = new Set(prompter.pending());
+  for (const id of new Set([...shownPending, ...now])) tellBar(id);
+  shownPending = now;
+  askShown = new Set([...askShown].filter((id) => now.has(id)));
+  let attention = false;
+  for (const id of now) {
+    const t = await browser.tabs.get(id).catch(() => null);
+    if (!t?.active || !askShown.has(id)) attention = true;
+  }
+  askAttention = attention;
+  setBadge();
+}
+
+const prompter = createPrompter({
+  now: Date.now,
+  schedule: (fn, ms) => { const h = setTimeout(fn, ms); return () => clearTimeout(h); },
+  onChange: () => { void refreshAsk(); },
+});
+
+function endFollow(tabId: number, url: string | undefined): void {
+  clearTimeout(followTimers.get(tabId));
+  followTimers.delete(tabId);
+  approvals.settle(tabId, url);
+}
+
+function armFollow(tabId: number): void {
+  clearTimeout(followTimers.get(tabId));
+  followTimers.set(tabId, setTimeout(async () => {
+    const t = await browser.tabs.get(tabId).catch(() => null);
+    endFollow(tabId, t?.url);
+  }, FOLLOW_MAX_MS));
+}
+
+browser.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.url !== undefined) approvals.onUrl(tabId, info.url);
+  if (info.status === "complete" && approvals.following(tabId) && originOf(tab.url)) endFollow(tabId, tab.url);
+});
+
+browser.tabs.onActivated.addListener(() => { if (prompter.pending().length) void refreshAsk(); });
+
+browser.tabs.onCreated.addListener(async (tab) => {
+  if (tab.id === undefined || tab.openerTabId === undefined) return;
+  const opener = await browser.tabs.get(tab.openerTabId).catch(() => null);
+  if (!opener || opener.id === undefined || !approvals.check(opener.id, opener.url)) return;
+  approvals.grant(tab.id, tab.url, true);
+  armFollow(tab.id);
+});
+
+async function ensureApproved(cmd: string, args: CmdArgs): Promise<void> {
+  if (!askBeforeActing || !ACTING_ON_TAB.has(cmd)) return;
+  const tab = await resolveTab(args.tabId).catch(() => null);
+  if (!tab || tab.id === undefined || approvals.check(tab.id, tab.url)) return;
+  const id = tab.id;
+  const answer = prompter.request(id);
+  if (!isPrivileged(tab.url)) {
+    try { await ensureContent(tab); askShown.add(id); void refreshAsk(); } catch { /* the toolbar badge and popup still show the question */ }
+  }
+  const result = await answer;
+  if (result === "cancel") throw new Error(STOPPED_MESSAGE);
+  if (result !== "allow") throw new Error(refusalFor(result, tab.title));
+  const fresh = await browser.tabs.get(id).catch(() => tab);
+  approvals.grant(id, fresh.url);
+}
 
 // Stop is global and lives only in memory, so a browser restart clears it. In-flight commands are failed by the
 // helper at once; the page scripts check the flag again right before they dispatch events.
@@ -221,7 +306,7 @@ function setStopped(next: boolean): void {
   stopped = next;
   setBadge();
   try { port?.postMessage({ type: "stopped", stopped }); } catch { /* the helper learns it from the next hello */ }
-  if (stopped) void stopDialogs();
+  if (stopped) { void stopDialogs(); prompter.settleAll("cancel"); }
   browser.tabs.query({}).then((tabs) => { for (const t of tabs) if (t.id !== undefined) tellBar(t.id); }, () => {});
 }
 
@@ -268,7 +353,7 @@ function withDialogs(tabId: number | undefined, result: unknown): unknown {
   return result;
 }
 
-browser.tabs.onRemoved.addListener((id) => { agentActive.delete(id); dialogQueue.delete(id); reports.forget(id); netLog.remove(id); });
+browser.tabs.onRemoved.addListener((id) => { approvals.revoke(id); prompter.forget(id); clearTimeout(followTimers.get(id)); followTimers.delete(id); agentActive.delete(id); dialogQueue.delete(id); reports.forget(id); netLog.remove(id); });
 
 // ---------------- audit log ----------------
 let auditChain: Promise<void> = Promise.resolve();
@@ -425,7 +510,7 @@ type Command = (args: CmdArgs) => Promise<unknown>;
 const commands: Record<string, Command> = {
   async tabs_list() {
     const tabs = await browser.tabs.query({});
-    return tabs.map((t) => ({ tabId: t.id, title: t.title, url: t.url, active: t.active, windowId: t.windowId }));
+    return tabs.map((t) => ({ tabId: t.id, title: t.title, url: t.url, active: t.active, windowId: t.windowId, ...(askBeforeActing ? { claudeMayAct: t.id !== undefined && approvals.check(t.id, t.url) } : {}) }));
   },
 
   async tab_host({ tabId }) {
@@ -437,10 +522,13 @@ const commands: Record<string, Command> = {
     const safe = webUrlOrThrow(url);
     const t = await browser.tabs.create({ url: safe, active: true });
     const id = idOf(t);
+    approvals.grant(id, t.url, true);
+    armFollow(id);
     markActive(id);
     await browser.windows.update(t.windowId!, { focused: true }).catch(() => {});
     const timedOut = await waitForComplete(id);
     const now = await browser.tabs.get(id);
+    endFollow(id, now.url);
     return { tabId: id, url: now.url, title: now.title, ...(timedOut ? { note: "load not complete after 15 s" } : {}) };
   },
 
@@ -459,12 +547,22 @@ const commands: Record<string, Command> = {
     const tab = await resolveTab(tabId);
     const id = idOf(tab);
     const target = String(url).trim();
+    const next = target === "back" || target === "forward" ? target : webUrlOrThrow(target);
     const wait = waitForComplete(id);
-    if (target === "back") await browser.tabs.goBack(id);
-    else if (target === "forward") await browser.tabs.goForward(id);
-    else await browser.tabs.update(id, { url: webUrlOrThrow(target) });
-    const timedOut = await wait;
-    const now = await browser.tabs.get(id);
+    approvals.follow(id);
+    armFollow(id);
+    let timedOut: boolean;
+    let now: browser.tabs.Tab;
+    try {
+      if (next === "back") await browser.tabs.goBack(id);
+      else if (next === "forward") await browser.tabs.goForward(id);
+      else await browser.tabs.update(id, { url: next });
+      timedOut = await wait;
+      now = await browser.tabs.get(id);
+    } finally {
+      const after = await browser.tabs.get(id).catch(() => null);
+      endFollow(id, after?.url);
+    }
     return { tabId: now.id, url: now.url, title: now.title, ...(timedOut ? { note: "load not complete after 15 s. If Firefox is asking 'Leave page?', the user has unsaved changes there; ask them." } : {}) };
   },
 
@@ -587,12 +685,13 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
     t = await resolveTab(args.tabId).catch(() => null);
     url = (t && t.url) || "";
   } catch { /* ignore */ }
-  if (t?.id !== undefined && ACTING_CMDS.has(cmd) && !NO_TAB_CMDS.has(cmd)) markActive(t.id);
   const priv = !!t?.incognito;
   if (priv) url = "private window";
   try {
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
+    await ensureApproved(cmd, args);
+    if (t?.id !== undefined && ACTING_CMDS.has(cmd) && !NO_TAB_CMDS.has(cmd)) markActive(t.id);
     const result = withDialogs(t?.id ?? (args.tabId as number | undefined), await fn(args));
     if (stopRefusal(stopped, cmd)) throw new Error(STOPPED_MESSAGE);
     if (cmd !== "local_config" && cmd !== "tab_host") audit({ time: new Date().toISOString(), cmd, url, summary: priv ? "private window" : summarize(cmd, args, result) });
@@ -605,7 +704,29 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
 }
 
 // ---------------- popup messaging ----------------
-interface HookMessage { type?: string; action?: unknown; kind?: unknown; message?: unknown; label?: unknown }
+interface HookMessage { type?: string; allow?: unknown; tabId?: unknown; action?: unknown; kind?: unknown; message?: unknown; label?: unknown }
+interface TabLine { tabId: number; title: string; host: string }
+
+async function tabLines(ids: number[]): Promise<TabLine[]> {
+  const out: TabLine[] = [];
+  for (const id of ids) {
+    const t = await browser.tabs.get(id).catch(() => null);
+    if (!t) continue;
+    const origin = originOf(t.url);
+    out.push({ tabId: id, title: t.incognito ? "Private window" : (t.title || "").slice(0, 80), host: t.incognito ? "" : origin ? origin.replace(/^https?:\/\//, "") : "" });
+  }
+  return out;
+}
+
+async function permissions(): Promise<{ ask: boolean; allowed: TabLine[]; pending: TabLine[] }> {
+  const live: number[] = [];
+  for (const id of approvals.ids()) {
+    const t = await browser.tabs.get(id).catch(() => null);
+    if (t && approvals.check(id, t.url)) live.push(id);
+  }
+  return { ask: askBeforeActing, allowed: await tabLines(live), pending: await tabLines(prompter.pending()) };
+}
+
 const isKind = (v: unknown): v is DialogKind => v === "alert" || v === "confirm" || v === "prompt";
 
 browser.runtime.onMessage.addListener((msg: HookMessage | undefined, sender: browser.runtime.MessageSender) => {
@@ -618,7 +739,17 @@ browser.runtime.onMessage.addListener((msg: HookMessage | undefined, sender: bro
     }
     return undefined;
   }
-  if (msg.type === "bar_query") return Promise.resolve({ until: tabId === undefined ? 0 : agentActive.get(tabId) ?? 0, stopped });
+  if (msg.type === "bar_query") return Promise.resolve({ until: tabId === undefined ? 0 : agentActive.get(tabId) ?? 0, stopped, ask: tabId !== undefined && prompter.has(tabId) });
+  if (msg.type === "ask_answer") {
+    const id = tabId ?? (typeof msg.tabId === "number" ? msg.tabId : undefined);
+    if (enabled && id !== undefined && typeof msg.allow === "boolean") prompter.answer(id, msg.allow);
+    return Promise.resolve(true);
+  }
+  if (msg.type === "revoke") {
+    if (tabId === undefined && typeof msg.tabId === "number") approvals.revoke(msg.tabId);
+    return Promise.resolve(true);
+  }
+  if (msg.type === "permissions") return tabId === undefined ? permissions() : undefined;
   if (msg.type === "control") {
     if (enabled && isStopAction(msg.action)) setStopped(applyStopAction(stopped, msg.action));
     return Promise.resolve(currentStatus());
