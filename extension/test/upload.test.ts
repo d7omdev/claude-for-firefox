@@ -44,5 +44,6 @@ test("target checks and summary", () => {
   expect(uploadProblem({ ...file, tag: "DIV" }, 1)).toMatch(/isn't a file input/);
   expect(formatSize(3 * 1024 * 1024)).toBe("3.0 MB");
   const files = [{ name: "a.pdf", type: "", bytes: new ArrayBuffer(412 * 1024) }, { name: "b.png", type: "", bytes: new ArrayBuffer(10) }];
-  expect(uploadSummary("Attachments", files)).toBe('set 2 files on file input "Attachments": a.pdf (412 KB), b.png (1 KB)');
+  expect(uploadSummary("Attachments", files)).toBe('set 2 files on file input "Attachments": a.pdf (412 KB), b.png (10 bytes)');
+  expect(formatSize(13)).toBe("13 bytes");
 });

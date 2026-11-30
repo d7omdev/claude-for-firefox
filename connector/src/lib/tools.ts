@@ -133,7 +133,7 @@ export const TOOLS: Tool[] = [
       y: { type: "number", minimum: 0, description: "Top edge of the region." },
       width: { type: "number", minimum: 1, description: "Region width in CSS pixels." },
       height: { type: "number", minimum: 1, description: "Region height in CSS pixels." },
-      scale: { type: "number", minimum: 0.1, maximum: 4, description: "Output pixels per CSS pixel. Defaults to the screen's device pixel ratio. The long side is capped at 1568 px." },
+      scale: { type: "number", minimum: 0.1, maximum: 4, description: "Output pixels per CSS pixel. Defaults to enlarging the region to about 1000 px on its long side (up to 4x). The long side is capped at 1568 px." },
       tabId: tabIdProp,
     }, ["x", "y", "width", "height"]),
     annotations: hints(true, false, false),

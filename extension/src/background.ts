@@ -373,6 +373,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 const ZOOM_MAX_SIDE = 1568;
+const ZOOM_TARGET_SIDE = 1000;
 
 interface Viewport { width: number; height: number; dpr: number; scrollX: number; scrollY: number }
 
@@ -469,7 +470,8 @@ const commands: Record<string, Command> = {
     const w = Math.min(Math.round(width as number), vw - left);
     const h = Math.min(Math.round(height as number), vh - top);
     if (w < 1 || h < 1) throw new Error(`The region is outside the ${vw}x${vh} viewport.`);
-    const px = Math.min((scale as number | undefined) ?? dpr, ZOOM_MAX_SIDE / Math.max(w, h));
+    const fit = Math.min(Math.max(ZOOM_TARGET_SIDE / Math.max(w, h), dpr), 4);
+    const px = Math.min((scale as number | undefined) ?? fit, ZOOM_MAX_SIDE / Math.max(w, h));
     await sleep(60);
     // rect is relative to the document, not the viewport
     const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId!, {

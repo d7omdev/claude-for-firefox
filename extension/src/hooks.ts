@@ -33,8 +33,18 @@ import { DEFAULT_DIALOG_MODE, decide, dialogLine, isDialogMode, MESSAGE_MAX, typ
     const stash = new page.Object();
     for (const n of LEVELS) stash[n] = page.console[n];
     for (const n of DIALOGS) stash[n] = page[n];
-    page.Object.defineProperty(page.console, "__cffOriginals", { value: stash, enumerable: false, configurable: true });
+    // A descriptor object built here would be an add-on object, which page code (page.Object.defineProperty)
+    // can't read under Firefox's Xray rules, so assign through the waiver instead.
+    page.console.__cffOriginals = stash;
     return stash;
+  }
+
+  // The rest-args array belongs to the add-on, and page code (the original console.log, alert...) can't read it
+  // under Xray rules, so rebuild it as a page array before calling through.
+  function pageArgs(args: unknown[]): unknown[] {
+    const out = new page.Array();
+    for (const a of args) out.push(a);
+    return out;
   }
 
   function textOf(v: unknown): string {
@@ -53,7 +63,7 @@ import { DEFAULT_DIALOG_MODE, decide, dialogLine, isDialogMode, MESSAGE_MAX, typ
       const original = originals[level]!;
       exportFunction(function (this: unknown, ...args: unknown[]) {
         try { record(level, describeArgs(args)); } catch { /* never break the page's own logging */ }
-        return original.apply(this, args);
+        return original.apply(this, pageArgs(args));
       }, page.console, { defineAs: level });
     }
     for (const kind of DIALOGS) {
@@ -61,7 +71,7 @@ import { DEFAULT_DIALOG_MODE, decide, dialogLine, isDialogMode, MESSAGE_MAX, typ
       exportFunction(function (this: unknown, ...args: unknown[]) {
         const message = textOf(args[0]);
         const answer = decide(dialogs, Date.now(), kind, textOf(args[1]));
-        if (!answer) return original.apply(this, args);
+        if (!answer) return original.apply(this, pageArgs(args));
         report(kind, message, answer.label);
         return answer.value;
       }, page, { defineAs: kind });

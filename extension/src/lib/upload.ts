@@ -8,7 +8,8 @@ export const isLocalFileUrl = (url: unknown): url is string => typeof url === "s
 
 export function formatSize(n: number): string {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(n / 1024))} KB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} bytes`;
 }
 
 const cleanName = (n: string): string => n.replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 255) || "file";
