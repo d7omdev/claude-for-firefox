@@ -83,3 +83,15 @@ test("zoomResult returns an image then a description", () => {
     { type: "text", text: "zoom of 400x120 at 812,64 → 1600x480 PNG (tabId 7)" },
   ]);
 });
+
+test("read_console_messages is forwarded and its arguments are checked", () => {
+  assert.ok(FORWARDED_CMDS.has("read_console_messages"));
+  const t = tool("read_console_messages");
+  assert.deepStrictEqual(t.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+  assert.match(t.description, /untrusted/);
+  assert.strictEqual(checkArgs(t, {}), "");
+  assert.strictEqual(checkArgs(t, { level: "errors", contains: "boom", limit: 500, clear: true, tabId: 3 }), "");
+  assert.match(checkArgs(t, { level: "info" }), /one of: all, errors, warnings/);
+  assert.match(checkArgs(t, { limit: 501 }), /at most 500/);
+  assert.match(checkArgs(t, { pattern: "a.*" }), /unknown argument 'pattern'/);
+});

@@ -149,6 +149,18 @@ export const TOOLS: Tool[] = [
     annotations: hints(false, false, false),
   },
   {
+    name: "read_console_messages", title: "Read console messages",
+    description: `Return the browser console messages (log, info, warn, error, debug, uncaught errors and unhandled promise rejections) the page has produced since it loaded, newest last. Capture starts when the page loads, so messages from before a full navigation are gone, and the header says when Claude for Firefox started watching late. Only the top page is read, not iframes. Messages are redacted for obvious secrets, but may still contain sensitive data. 'contains' is a plain case-insensitive text match, not a pattern. ${UNTRUSTED}`,
+    inputSchema: obj({
+      level: { type: "string", enum: ["all", "errors", "warnings"], description: "'errors' keeps errors and uncaught exceptions; 'warnings' also keeps warnings. Defaults to 'all'." },
+      contains: { type: "string", description: "Only messages containing this text (case-insensitive)." },
+      limit: { type: "integer", minimum: 1, maximum: 500, description: "Newest messages to return. Defaults to 100." },
+      clear: { type: "boolean", description: "Forget the messages after reading them. Defaults to false." },
+      tabId: tabIdProp,
+    }),
+    annotations: hints(true, false, false),
+  },
+  {
     name: "type", title: "Type text",
     description: "Type text into the element with ref, or into the focused element. Refuses password, credit-card and one-time-code fields.",
     inputSchema: obj({ text: { type: "string", description: "Text to type." }, ref: { type: "string", description: "Element ref. Defaults to the focused element." }, tabId: tabIdProp }, ["text"]),

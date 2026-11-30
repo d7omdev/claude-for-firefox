@@ -143,3 +143,10 @@ test("a tab_host failure runs nothing", async () => {
   assert.strictEqual(r.isError, true);
   assert.match(texts(r)[0]!, /Nothing was run.*not connected/);
 });
+
+test("dialogs answered during a step are shown with that step", async () => {
+  const { link } = fakeLink((cmd) => (cmd === "click" ? { done: true, dialogs: ['Dialog: confirm("Sure?") → OK'] } : "ok"));
+  const r = await batch(link, [{ tool: "click", args: { x: 1, y: 1 } }, { tool: "read_console_messages" }]);
+  assert.match(texts(r)[0]!, /^\[1\/2 click\] .*"done": true.* Dialog: confirm\("Sure\?"\) → OK$/s);
+  assert.strictEqual(texts(r)[1], "[2/2 read_console_messages] ok");
+});

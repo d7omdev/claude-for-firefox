@@ -35,7 +35,7 @@ function fakeFirefox(t: TestContext, env: NodeJS.ProcessEnv, answer: Answer) {
     const body = answer(msg);
     if (body) host.stdin.write(encode({ id: msg.id, ...body }));
   }));
-  host.stdin.write(encode({ type: "hello", version: "1.4.0" }));
+  host.stdin.write(encode({ type: "hello", version: "1.5.0" }));
   t.after(() => host.kill());
   return { host, seen };
 }
@@ -77,8 +77,8 @@ test("without a host, tools explain how to get connected", async (t) => {
   const { env } = sandbox(t);
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
-  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.4.0" });
-  assert.strictEqual((await rpc("tools/list")).result.tools.length, 22);
+  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.5.0" });
+  assert.strictEqual((await rpc("tools/list")).result.tools.length, 23);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
   assert.strictEqual(status.connected, false);
@@ -112,7 +112,7 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
   assert.match(textOf(failing), /no tab_close/);
 
   const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
-  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.4.0", connected: true, addon_version: "1.4.0", addon_up_to_date: true, advice: undefined });
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.5.0", connected: true, addon_version: "1.5.0", addon_up_to_date: true, advice: undefined });
 });
 
 test("host exits and removes its socket when Firefox closes stdin", async (t) => {
@@ -276,4 +276,35 @@ test("pointer tools are forwarded with their arguments and zoom comes back as an
     ["resize_window", { width: 800, height: 600 }],
     ["zoom", { x: 10, y: 20, width: 100, height: 50, scale: 2 }],
   ]);
+});
+
+test("console messages are forwarded, and dialogs the add-on answered follow the next result", async (t) => {
+  const { env, home } = sandbox(t);
+  const dialog = 'Dialog: confirm("Delete 3 items?") → OK';
+  const { seen } = fakeFirefox(t, env, (m) => {
+    if (m.cmd === "read_console_messages") return { ok: true, result: "Console for https://a.test/ (captured since 14:02:11):\n[14:02:12.104] ERROR boom" };
+    if (m.cmd === "click") return { ok: true, result: `clicked\n${dialog}` };
+    if (m.cmd === "scroll") return { ok: true, result: { scrolled: true, dialogs: [dialog, 'Dialog: alert("Saved") → dismissed'] } };
+    if (m.cmd === "screenshot") return { ok: true, result: { data: "iVBORw0KGgo=", width: 10, height: 10, tabId: 1, dialogs: [dialog] } };
+    return { ok: false, error: "unexpected" };
+  });
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+
+  const log = await rpc("tools/call", { name: "read_console_messages", arguments: { level: "errors", contains: "boom", limit: 5, clear: true } });
+  assert.match(textOf(log), /ERROR boom/);
+  assert.deepStrictEqual(seen[0]!.args, { level: "errors", contains: "boom", limit: 5, clear: true });
+  assert.strictEqual((await rpc("tools/call", { name: "read_console_messages", arguments: { pattern: "(a+)+" } })).result.isError, true);
+
+  const click = await rpc("tools/call", { name: "click", arguments: { x: 1, y: 1 } });
+  assert.strictEqual(textOf(click), `clicked\n${dialog}`);
+
+  const scroll = await rpc("tools/call", { name: "scroll", arguments: { direction: "down" } });
+  assert.deepStrictEqual(JSON.parse(textOf(scroll)), { scrolled: true });
+  assert.strictEqual(scroll.result.content[1].text, `${dialog}\nDialog: alert("Saved") → dismissed`);
+
+  const shot = await rpc("tools/call", { name: "screenshot", arguments: {} });
+  assert.strictEqual(shot.result.content[0].type, "image");
+  assert.strictEqual(shot.result.content.at(-1).text, dialog);
 });

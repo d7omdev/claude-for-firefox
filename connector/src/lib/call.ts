@@ -53,7 +53,22 @@ async function dispatch(link: Forwarder, name: string, args: Record<string, unkn
   }
   if (expectHost) args = { ...args, _expectHost: expectHost };
   const raw = await link.forward(name, args);
-  if (name === "screenshot") return { result: screenshotResult(raw as ScreenshotData), raw };
-  if (name === "zoom") return { result: zoomResult(raw as ZoomData), raw };
-  return { result: textResult(raw), raw };
+  if (name === "screenshot") return { result: withDialogs(screenshotResult(raw as ScreenshotData), raw), raw };
+  if (name === "zoom") return { result: withDialogs(zoomResult(raw as ZoomData), raw), raw };
+  return { result: withDialogs(textResult(stripDialogs(raw)), raw), raw };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const dialogsOf = (raw: unknown): string[] => (isRecord(raw) && Array.isArray(raw.dialogs) ? raw.dialogs.filter((d): d is string => typeof d === "string") : []);
+
+function stripDialogs(raw: unknown): unknown {
+  if (!dialogsOf(raw).length) return raw;
+  const { dialogs: _dialogs, ...rest } = raw as Record<string, unknown>;
+  return rest;
+}
+
+// Pop-up dialogs the add-on answered since the last command, as their own text block.
+function withDialogs(result: ToolResult, raw: unknown): ToolResult {
+  const lines = dialogsOf(raw);
+  return lines.length ? { ...result, content: [...result.content, { type: "text", text: lines.join("\n") }] } : result;
 }
