@@ -6,6 +6,7 @@
 
   const IDLE_MS = 6000;
   const BAR_PRESS_GAP_MS = 1000;
+  const FILLET = 14;
   const ASK_ARM_MS = 600;
   const MAX_MOVE_MS = 1100;
   const ORANGE = "#D97757";
@@ -24,6 +25,10 @@
   let barButton!: HTMLElement;
   let barDeny!: HTMLElement;
   let barDot!: HTMLElement;
+  let barMin!: HTMLElement;
+  let barFillL!: HTMLElement;
+  let barFillR!: HTMLElement;
+  let collapsed = false;
   let barTimer: ReturnType<typeof setTimeout> | undefined;
   let cursor!: HTMLElement;
   let arrow!: HTMLElement;
@@ -232,9 +237,13 @@
     mount();
     bar = make(root!, "div", {
       position: "fixed", left: "50%", bottom: "0", transform: "translateX(-50%)", display: "none", "align-items": "center", gap: "10px",
-      padding: "8px 8px 8px 12px", "border-radius": "14px 14px 0 0", "border-bottom": "none", "pointer-events": "auto", "user-select": "none",
+      padding: "8px 8px 8px 12px", "border-radius": `${FILLET}px ${FILLET}px 0 0`, "pointer-events": "auto", "user-select": "none",
       font: "500 13px/1 system-ui,sans-serif", "white-space": "nowrap", "box-sizing": "border-box", "max-width": "calc(100vw - 24px)",
     });
+    // Concave flares where the bar meets the window edge, so it reads as part of the frame rather than a box on top.
+    const fillet = { position: "absolute", bottom: "0", width: `${FILLET}px`, height: `${FILLET}px`, "pointer-events": "none" };
+    barFillL = make(bar, "span", { ...fillet, left: `-${FILLET}px` });
+    barFillR = make(bar, "span", { ...fillet, right: `-${FILLET}px` });
     barDot = make(bar, "span", { width: "16px", height: "16px", display: "flex", flex: "none" });
     svgIcon(barDot, [16, 16], "0 0 24 24", { d: CLAUDE_MARK, fill: ORANGE });
     barLabel = make(bar, "span", {});
@@ -246,7 +255,14 @@
       all: "unset", cursor: "pointer", padding: "7px 14px", "border-radius": "999px", color: "inherit",
       font: "600 13px/1 system-ui,sans-serif", "box-shadow": `inset 0 0 0 1.5px ${ORANGE}`, display: "none",
     });
-    for (const b of [barButton, barDeny]) {
+    barMin = make(bar, "button", {
+      all: "unset", cursor: "pointer", width: "26px", height: "26px", display: "flex", "align-items": "center",
+      "justify-content": "center", "border-radius": "999px", font: "600 16px/1 system-ui,sans-serif", color: "inherit", opacity: ".65",
+    });
+    barMin.textContent = "–";
+    barMin.title = "Minimise";
+    barMin.setAttribute("aria-label", "Minimise");
+    for (const b of [barButton, barDeny, barMin]) {
       b.setAttribute("type", "button");
       b.tabIndex = 0;
       b.addEventListener("mousedown", (e) => e.preventDefault());
@@ -269,6 +285,17 @@
       browser.runtime.sendMessage({ type: "control", action: stopped ? "resume" : "stop" }).catch(() => {});
     });
     barDeny.addEventListener("click", answer(false));
+    barMin.addEventListener("click", (e) => {
+      if (!e.isTrusted) return;
+      e.stopPropagation();
+      collapsed = true;
+      renderBar();
+    });
+    bar.addEventListener("click", (e) => {
+      if (!collapsed || !e.isTrusted) return;
+      collapsed = false;
+      renderBar();
+    });
     return bar;
   }
 
@@ -281,17 +308,22 @@
     const el = mountBar();
     if (!mode) { css(el, { display: "none" }); return; }
     const night = dark.matches;
+    const bg = night ? "#1f1d1b" : "#fffaf5";
     css(el, {
-      display: "flex", background: night ? "#1f1d1b" : "#fffaf5", color: night ? "#f3efe9" : "#2a2118",
-      border: `1.5px solid ${ORANGE}`, "border-bottom": "none",
-      "box-shadow": night ? "0 -6px 20px rgba(0,0,0,.5)" : "0 -6px 20px rgba(60,35,20,.18)",
+      display: "flex", background: bg, color: night ? "#f3efe9" : "#2a2118",
+      "box-shadow": `inset 0 1.5px 0 ${ORANGE}, ${night ? "0 -6px 20px rgba(0,0,0,.5)" : "0 -6px 20px rgba(60,35,20,.16)"}`,
+      padding: collapsed ? "7px 12px" : "8px 8px 8px 12px", cursor: collapsed ? "pointer" : "default",
       visibility: performance.now() < hiddenUntil ? "hidden" : "visible",
     });
+    css(barFillL, { background: `radial-gradient(circle at 0 0, transparent ${FILLET}px, ${bg} ${FILLET + 0.5}px)` });
+    css(barFillR, { background: `radial-gradient(circle at 100% 0, transparent ${FILLET}px, ${bg} ${FILLET + 0.5}px)` });
+    for (const part of [barLabel, barButton, barMin]) css(part, { display: collapsed ? "none" : part === barLabel ? "inline" : "flex" });
+    el.title = collapsed ? "Claude for Firefox: click to open" : "";
     barDot.querySelector("path")?.setAttribute("fill", mode === "stopped" ? "#d03b30" : ORANGE);
     barLabel.textContent = mode === "stopped" ? "Stopped" : mode === "ask" ? "Claude wants to use this tab" : "Claude is using this tab";
     barButton.textContent = mode === "stopped" ? "Resume" : mode === "ask" ? "Allow" : "Stop";
     barDeny.textContent = "Don't allow";
-    css(barDeny, { display: mode === "ask" ? "inline-block" : "none" });
+    css(barDeny, { display: mode === "ask" && !collapsed ? "inline-block" : "none" });
     css(barButton, { background: mode === "stopped" ? (night ? "#4a423b" : "#2a2118") : ORANGE });
     if (mode === "active") barTimer = setTimeout(renderBar, Math.max(50, until - wallNow()) + 20);
   }
@@ -301,7 +333,7 @@
   function setState(next: { until?: number; stopped?: boolean; ask?: boolean }): void {
     if (typeof next.until === "number") until = next.until;
     if (typeof next.ask === "boolean") {
-      if (next.ask && !asking) askShownAt = performance.now();
+      if (next.ask && !asking) { askShownAt = performance.now(); collapsed = false; }
       asking = next.ask;
     }
     const wasStopped = stopped;

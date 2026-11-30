@@ -1,6 +1,6 @@
 {
   "name": "claude-for-firefox-addon",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "private": true,
   "scripts": {
     "build": "bun scripts/build.ts",
