@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 12px; }
+  label { display: block; margin: 10px 0 2px; font-weight: 600; }
+  input[type=text], input[type=password], input[type=number] { width: 100%; max-width: 520px; padding: 4px; font-family: monospace; }
+  button { margin-top: 8px; margin-right: 6px; padding: 4px 12px; }
+  .msg { margin-left: 4px; color: #1a7d32; }
+  p { color: #555; max-width: 560px; }
+  ol { color: #555; max-width: 560px; padding-left: 20px; }
+</style>
+</head>
+<body>
+  <p><b>Connecting Claude:</b></p>
+  <ol>
+    <li>Click the toolbar icon, then <b>Copy setup command</b>, and run it in a terminal.</li>
+    <li>Restart Claude Code. The toolbar badge turns green <b>ON</b>.</li>
+    <li>Other MCP clients: run <code>npx -y claude-for-firefox</code> with <code>FF_BRIDGE_TOKEN</code> set to the code below.</li>
+  </ol>
+  <label for="token">Connection code</label>
+  <input type="password" id="token" autocomplete="off" spellcheck="false">
+  <div>
+    <button id="copy">Copy</button>
+    <button id="show">Show</button>
+    <button id="newcode">New code</button>
+    <span class="msg" id="codemsg"></span>
+  </div>
+  <p>New code replaces the current one. You then have to paste it into Claude again.
+     If you set Claude up by hand, you can paste Claude's existing code here instead and click Save.</p>
+  <label for="port">Port</label>
+  <input type="number" id="port" min="1" max="65535" value="8765">
+  <button id="save">Save</button><span class="msg" id="msg"></span>
+
+  <h3 style="margin-top:24px">Local folders</h3>
+  <p>Off by default. When on, Claude can open files from the folders listed here in a Firefox tab (for example a viewer
+     page you built), served only to this computer at a private address. Only you can change this list: Claude can't
+     open this page. Use full paths, one per line, such as <code>C:\Users\you\tools\lipscan-viewer\dist</code>.
+     Only list folders whose files you trust: web pages in them run like any other page.</p>
+  <label><input type="checkbox" id="localEnabled"> Let Claude open files from these folders</label>
+  <textarea id="localFolders" rows="5" style="width:100%;max-width:520px;font-family:monospace" spellcheck="false"></textarea>
+  <div><button id="saveLocal">Save folders</button><span class="msg" id="localmsg"></span></div>
+  <script src="options.js"></script>
+</body>
+</html>

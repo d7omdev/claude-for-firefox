@@ -1,0 +1,47 @@
+{
+  "manifest_version": 2,
+  "name": "Claude for Firefox",
+  "version": "1.1.0",
+  "description": "Lets Claude (Claude Code and other MCP clients) control this browser through a local, code-protected connection, with a visible agent cursor. Unofficial; not affiliated with Anthropic or Mozilla.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "claude-for-firefox@d7om.dev",
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "<all_urls>",
+    "storage",
+    "clipboardWrite"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "browser_action": {
+    "default_title": "Claude for Firefox",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  }
+}

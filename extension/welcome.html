@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Claude for Firefox is installed</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1f1f1f; --muted: #5c5c5c; --bg: #fafafa; --card: #ffffff; --line: #dedede; --accent: #c4552f; --ok: #1a7d32; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ececec; --muted: #a8a8a8; --bg: #1b1b1d; --card: #252528; --line: #3a3a3e; --ok: #5fc27a; } }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0; padding: 40px 16px; }
+  main { max-width: 560px; margin: 0 auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 22px 0 4px; }
+  p { margin: 8px 0; color: var(--muted); }
+  ol { padding-left: 22px; margin: 16px 0; }
+  li { margin: 10px 0; }
+  .code { display: flex; gap: 8px; align-items: center; margin: 18px 0 6px; }
+  .code code { flex: 1; font: 13px ui-monospace, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; word-break: break-all; }
+  button, .btn { font: 600 14px system-ui, sans-serif; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; text-decoration: none; display: inline-block; }
+  .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #status { color: var(--ok); min-height: 1.5em; }
+  .small { font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Claude for Firefox is installed</h1>
+  <p>One step left: connect Claude Code. Run this command in a terminal. It already includes your private connection code. You need <a href="https://nodejs.org">Node.js</a> 18 or newer.</p>
+
+  <div class="code">
+    <code id="code">loading…</code>
+    <button id="copy" class="primary">Copy</button>
+  </div>
+  <div id="status"></div>
+
+  <p>Then start (or restart) Claude Code. The Claude for Firefox icon in the toolbar turns green <b>ON</b>, and you can ask Claude to do things in your browser.</p>
+
+  <p class="small">Using another MCP client? Run <code>npx -y claude-for-firefox</code> as a stdio server with the environment variable
+     <code>FF_BRIDGE_TOKEN</code> set to the code from the toolbar icon's <b>Copy connection code</b> button.</p>
+  <p class="small">Claude for Firefox is an independent project, not affiliated with Anthropic or Mozilla.</p>
+</main>
+<script src="setup.js"></script>
+<script src="welcome.js"></script>
+</body>
+</html>

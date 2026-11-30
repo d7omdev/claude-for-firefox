@@ -1,0 +1,16 @@
+{
+  "name": "claude-for-firefox",
+  "version": "1.1.0",
+  "description": "MCP server that lets Claude control Firefox through the Claude for Firefox add-on.",
+  "bin": {
+    "claude-for-firefox": "extension/connector.js"
+  },
+  "files": [
+    "extension/connector.js",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
