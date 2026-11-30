@@ -1,75 +1,89 @@
 "use strict";
-const { codes, log } = require("./config");
-const { NOT_CONNECTED, NO_CODE } = require("./messages");
-const { startPrimary } = require("./primary");
-const { startRelay } = require("./relay");
+const net = require("node:net");
+const { endpoint, readToken } = require("./paths");
+const { NOT_CONNECTED } = require("./messages");
+const { MAX_LINE } = require("./config");
 
-const CALL_TIMEOUT_MS = 30_000;
+const CALL_TIMEOUT_MS = 40_000;
 
-// The first copy to bind the port is the primary and holds the add-on's connection. Later copies join it as
-// relays and forward their calls; if the primary exits, a relay takes over the port.
+// Connection from this MCP server to the native host. Opened lazily on each call, so it also works when Firefox
+// is started after Claude. The first line sent is the hello carrying the install-time token.
 const link = {
-  server: null, // primary: listening HTTP server
-  ext: null, // primary: the add-on's connection
-  extInfo: null, // primary: { version } the add-on reported at login
-  upstream: null, // relay: connection to the primary
-  pending: new Map(), // id -> { resolve, reject, timer, via }
+  sock: null,
+  connecting: null,
+  pending: new Map(), // id -> { sock, resolve, reject, timer }
   nextId: 1,
-  retryTimer: null,
-  lastNote: "",
 
-  note(msg) {
-    if (msg === this.lastNote) return;
-    this.lastNote = msg;
-    log(msg);
-  },
-
-  failPending(via, reason) {
+  failPending(reason, sock) {
     for (const [id, p] of this.pending) {
-      if (p.via !== via) continue;
+      if (sock && p.sock !== sock) continue;
       clearTimeout(p.timer);
       this.pending.delete(id);
       p.reject(new Error(reason));
     }
   },
 
-  settle(msg) {
+  onLine(line, sock) {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+    if (msg.type === "error") { this.failPending(String(msg.error || NOT_CONNECTED), sock); return; }
     const p = this.pending.get(msg.id);
-    if (!p) return;
+    if (!p || p.sock !== sock) return;
     this.pending.delete(msg.id);
     clearTimeout(p.timer);
     if (msg.ok) p.resolve(msg.result);
     else p.reject(new Error(msg.error || "Firefox reported an error without details."));
   },
 
-  scheduleRetry(ms) {
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.start(), ms);
-    this.retryTimer.unref();
+  connect() {
+    if (this.sock) return Promise.resolve(this.sock);
+    if (!this.connecting) this.connecting = this.open().finally(() => { this.connecting = null; });
+    return this.connecting;
   },
 
-  start() {
-    if (this.server || this.upstream) return;
-    startPrimary(this);
-  },
-
-  startRelay() {
-    startRelay(this);
-  },
-
-  forward(cmd, args) {
+  open() {
     return new Promise((resolve, reject) => {
-      if (!codes.token) return reject(new Error(NO_CODE));
-      const via = this.server ? this.ext : this.upstream;
-      if (!via || via.readyState !== 1) return reject(new Error(NOT_CONNECTED));
+      let target;
+      const token = readToken();
+      try { target = endpoint(); } catch { return reject(new Error(NOT_CONNECTED)); }
+      if (!token) return reject(new Error(NOT_CONNECTED));
+      const s = net.connect(target);
+      let buf = "";
+      s.setEncoding("utf8");
+      s.on("error", () => reject(new Error(NOT_CONNECTED)));
+      s.once("connect", () => {
+        this.sock = s;
+        s.write(`${JSON.stringify({ type: "hello", token })}\n`);
+        resolve(s);
+      });
+      s.on("data", (d) => {
+        buf += d;
+        if (buf.length > MAX_LINE) { s.destroy(); return; }
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          if (line) this.onLine(line, s);
+        }
+      });
+      s.on("close", () => {
+        if (this.sock === s) this.sock = null;
+        this.failPending("Firefox disconnected before answering.", s);
+      });
+    });
+  },
+
+  async forward(cmd, args) {
+    const s = await this.connect();
+    return new Promise((resolve, reject) => {
       const id = this.nextId++;
-      const ms = via === this.upstream ? CALL_TIMEOUT_MS + 5000 : CALL_TIMEOUT_MS;
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Firefox didn't answer "${cmd}" within ${ms / 1000} seconds. The page may be busy or showing a pop-up window. Check the Firefox window, then try again.`));
-      }, ms);
-      this.pending.set(id, { resolve, reject, timer, via });
-      via.send(JSON.stringify({ id, cmd, args }));
+        reject(new Error(`Firefox didn't answer "${cmd}" within ${CALL_TIMEOUT_MS / 1000} seconds. The page may be busy or showing a pop-up window. Check the Firefox window, then try again.`));
+      }, CALL_TIMEOUT_MS);
+      this.pending.set(id, { sock: s, resolve, reject, timer });
+      s.write(`${JSON.stringify({ id, cmd, args })}\n`);
     });
   },
 };

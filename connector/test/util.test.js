@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { normalizeWebUrl, sameMajorMinor, CODE_PATTERN } = require("../lib/util");
+const { normalizeWebUrl, sameMajorMinor } = require("../lib/util");
 const { checkArgs, TOOL_MAP } = require("../lib/tools");
 
 test("normalizeWebUrl accepts web addresses", () => {
@@ -20,18 +20,10 @@ test("normalizeWebUrl refuses everything else", () => {
 });
 
 test("sameMajorMinor compares only major.minor", () => {
-  assert.ok(sameMajorMinor("1.1.0", "1.1.9"));
-  assert.ok(!sameMajorMinor("1.1.0", "1.2.0"));
-  assert.ok(!sameMajorMinor("2.1.0", "1.1.0"));
-  assert.ok(!sameMajorMinor("unknown", "1.1.0"));
-});
-
-test("connection code pattern", () => {
-  assert.ok(CODE_PATTERN.test("abcdefghijklmnop"));
-  assert.ok(CODE_PATTERN.test("A-b_9".repeat(5)));
-  assert.ok(!CODE_PATTERN.test("short"));
-  assert.ok(!CODE_PATTERN.test("has space in it 12345"));
-  assert.ok(!CODE_PATTERN.test("a".repeat(257)));
+  assert.ok(sameMajorMinor("1.2.0", "1.2.9"));
+  assert.ok(!sameMajorMinor("1.2.0", "1.3.0"));
+  assert.ok(!sameMajorMinor("2.2.0", "1.2.0"));
+  assert.ok(!sameMajorMinor("unknown", "1.2.0"));
 });
 
 test("checkArgs validates tool arguments", () => {

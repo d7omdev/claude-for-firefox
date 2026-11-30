@@ -1,0 +1,209 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const http = require("node:http");
+const net = require("node:net");
+const { spawn } = require("node:child_process");
+const { encode, createDecoder } = require("../lib/frame");
+
+const INDEX = path.join(__dirname, "..", "index.js");
+const posix = process.platform !== "win32";
+
+function sandbox(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cff-e2e-"));
+  const env = { ...process.env, CLAUDE_FOR_FIREFOX_HOME: home };
+  fs.writeFileSync(path.join(home, "bridge-token"), "ab".repeat(32));
+  if (!posix) fs.writeFileSync(path.join(home, "pipe-name"), `\\\\.\\pipe\\cff-test-${process.pid}-${Date.now()}\n`);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  return { home, env };
+}
+
+// Plays Firefox: speaks native messaging to `index.js host` and answers requests through `answer(msg)`.
+function fakeFirefox(t, env, answer) {
+  const host = spawn(process.execPath, [INDEX, "host", "/some/manifest.json", "claude-for-firefox@d7om.dev"], { env, stdio: ["pipe", "pipe", "ignore"] });
+  const seen = [];
+  host.stdout.on("data", createDecoder((msg) => {
+    if (msg.id == null) return;
+    seen.push(msg);
+    const body = answer(msg);
+    if (body) host.stdin.write(encode({ id: msg.id, ...body }));
+  }));
+  host.stdin.write(encode({ type: "hello", version: "1.2.0" }));
+  t.after(() => host.kill());
+  return { host, seen };
+}
+
+function mcpClient(t, env) {
+  const child = spawn(process.execPath, [INDEX], { env, stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => child.kill());
+  const replies = new Map();
+  let buf = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (d) => {
+    buf += d;
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const msg = JSON.parse(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+      replies.get(msg.id)?.(msg);
+    }
+  });
+  let n = 0;
+  return (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++n;
+    const timer = setTimeout(() => reject(new Error(`no reply to ${method}`)), 8000);
+    replies.set(id, (m) => { clearTimeout(timer); resolve(m); });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+  });
+}
+
+const waitFor = async (fn, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 50)); }
+  throw new Error("timed out");
+};
+const socketPath = (home) => (posix ? path.join(home, "bridge.sock") : fs.readFileSync(path.join(home, "pipe-name"), "utf8").trim());
+const textOf = (r) => r.result.content[0].text;
+const INIT = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } };
+
+test("without a host, tools explain how to get connected", async (t) => {
+  const { env } = sandbox(t);
+  const rpc = mcpClient(t, env);
+  const init = await rpc("initialize", INIT);
+  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.2.0" });
+  assert.strictEqual((await rpc("tools/list")).result.tools.length, 17);
+
+  const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
+  assert.strictEqual(status.connected, false);
+  assert.match(status.advice, /npx claude-for-firefox install/);
+  const tabs = await rpc("tools/call", { name: "tabs_list", arguments: {} });
+  assert.strictEqual(tabs.result.isError, true);
+
+  const bad = await rpc("tools/call", { name: "tab_open", arguments: { url: "file:///etc/passwd" } });
+  assert.strictEqual(bad.result.isError, true);
+});
+
+test("MCP servers reach the add-on through the host, concurrently", async (t) => {
+  const { env, home } = sandbox(t);
+  const { seen } = fakeFirefox(t, env, (m) => (m.cmd === "tabs_list" ? { ok: true, result: [{ tabId: 7, title: "Fake", url: "https://example.com/", active: true, windowId: 1 }] } : { ok: false, error: `no ${m.cmd}` }));
+  await waitFor(() => fs.existsSync(socketPath(home)));
+
+  const a = mcpClient(t, env);
+  const b = mcpClient(t, env);
+  await Promise.all([a("initialize", INIT), b("initialize", INIT)]);
+
+  const [ra, rb] = await Promise.all([
+    a("tools/call", { name: "tabs_list", arguments: {} }),
+    b("tools/call", { name: "tabs_list", arguments: {} }),
+  ]);
+  for (const r of [ra, rb]) assert.deepStrictEqual(JSON.parse(textOf(r))[0], { tabId: 7, title: "Fake", url: "https://example.com/", active: true, windowId: 1 });
+  const ids = seen.filter((m) => m.cmd === "tabs_list").map((m) => m.id);
+  assert.strictEqual(new Set(ids).size, 2, "ids remapped so sessions can't collide");
+
+  const failing = await a("tools/call", { name: "tab_close", arguments: { tabId: 1 } });
+  assert.strictEqual(failing.result.isError, true);
+  assert.match(textOf(failing), /no tab_close/);
+
+  const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.2.0", connected: true, addon_version: "1.2.0", addon_up_to_date: true, advice: undefined });
+});
+
+test("host exits and removes its socket when Firefox closes stdin", async (t) => {
+  const { env, home } = sandbox(t);
+  const { host } = fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const exited = new Promise((r) => host.once("exit", r));
+  host.stdin.end();
+  assert.strictEqual(await exited, 0);
+  if (posix) assert.ok(!fs.existsSync(socketPath(home)));
+});
+
+test("open_local serves approved files only", async (t) => {
+  const { env, home } = sandbox(t);
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), "cff-site-"));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(site, "index.html"), "<h1>hi</h1>");
+  fakeFirefox(t, env, (m) => {
+    if (m.cmd === "local_config") return { ok: true, result: { enabled: true, folders: [site] } };
+    if (m.cmd === "tab_open") return { ok: true, result: { tabId: 9, url: m.args.url } };
+    return { ok: false, error: "unexpected" };
+  });
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+
+  const opened = JSON.parse(textOf(await rpc("tools/call", { name: "open_local", arguments: { path: path.join(site, "index.html") } })));
+  assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\/local\/[0-9a-f]{32}\/0\/index\.html$/);
+
+  const get = (url, headers = {}) => new Promise((resolve, reject) => {
+    http.get(url, { headers }, (res) => { let b = ""; res.on("data", (d) => (b += d)); res.on("end", () => resolve({ code: res.statusCode, body: b })); }).on("error", reject);
+  });
+  assert.deepStrictEqual(await get(opened.url), { code: 200, body: "<h1>hi</h1>" });
+  assert.strictEqual((await get(opened.url.replace("/0/index.html", "/0/..%2f..%2fetc/passwd"))).code, 400);
+  assert.strictEqual((await get(opened.url.replace(/local\/[0-9a-f]+/, "local/" + "0".repeat(32)))).code, 404);
+  assert.strictEqual((await get(opened.url, { Host: "evil.example" })).code, 403);
+
+  const outside = await rpc("tools/call", { name: "open_local", arguments: { path: __filename } });
+  assert.strictEqual(outside.result.isError, true);
+});
+
+function rawClient(home, lines) {
+  return new Promise((resolve) => {
+    const s = net.connect(socketPath(home));
+    let got = "";
+    s.setEncoding("utf8");
+    s.on("connect", () => lines.forEach((l) => s.write(`${JSON.stringify(l)}\n`)));
+    s.on("data", (d) => (got += d));
+    s.on("close", () => resolve(got));
+    setTimeout(() => { s.destroy(); }, 1500);
+  });
+}
+
+test("host refuses clients without the right token", async (t) => {
+  const { env, home } = sandbox(t);
+  const { seen } = fakeFirefox(t, env, () => ({ ok: true, result: [] }));
+  await waitFor(() => fs.existsSync(socketPath(home)));
+
+  const noHello = await rawClient(home, [{ id: 1, cmd: "tabs_list", args: {} }]);
+  assert.match(noHello, /Not authorised/);
+  const wrong = await rawClient(home, [{ type: "hello", token: "nope" }, { id: 1, cmd: "tabs_list", args: {} }]);
+  assert.match(wrong, /Run `npx claude-for-firefox install` again/);
+  assert.strictEqual(seen.length, 0, "nothing reached the add-on");
+});
+
+test("host refuses everyone when it has no token", async (t) => {
+  const { env, home } = sandbox(t);
+  fs.rmSync(path.join(home, "bridge-token"));
+  fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  fs.writeFileSync(path.join(home, "bridge-token"), "ab".repeat(32));
+  const r = await rawClient(home, [{ type: "hello", token: "ab".repeat(32) }, { id: 1, cmd: "tabs_list", args: {} }]);
+  assert.match(r, /Not authorised/);
+});
+
+test("host only forwards commands the tools use", async (t) => {
+  const { env, home } = sandbox(t);
+  const { seen } = fakeFirefox(t, env, () => ({ ok: true, result: "x" }));
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const r = await rawClient(home, [
+    { type: "hello", token: "ab".repeat(32) },
+    { id: 7, cmd: "local_config", args: {} },
+    { id: 8, cmd: "tabs_list", args: {} },
+  ]);
+  assert.match(r, /"id":7,"ok":false,"error":"Command not allowed: local_config"/);
+  assert.match(r, /"id":8,"ok":true/);
+  assert.deepStrictEqual(seen.map((m) => m.cmd), ["tabs_list"]);
+});
+
+test("a losing host leaves the winner's socket alone", async (t) => {
+  if (!posix) return;
+  const { env, home } = sandbox(t);
+  fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const loser = spawn(process.execPath, [INDEX, "host", "/m.json", "claude-for-firefox@d7om.dev"], { env, stdio: ["pipe", "ignore", "ignore"] });
+  assert.strictEqual(await new Promise((r) => loser.once("exit", r)), 1);
+  assert.ok(fs.existsSync(socketPath(home)));
+});

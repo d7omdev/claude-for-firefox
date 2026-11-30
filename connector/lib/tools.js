@@ -14,12 +14,6 @@ const TOOLS = [
     inputSchema: obj({}), annotations: hints(true, false, false, true),
   },
   {
-    name: "connect_firefox", title: "Connect to Firefox",
-    description: "Save the connection code the user pasted from Firefox (Claude for Firefox add-on > Options > connection code > Copy) and connect to their browser. Use it when another tool says no connection code is set or Firefox isn't connected and the user gives you a code. The code is saved locally, so it's needed only once.",
-    inputSchema: obj({ code: { type: "string", description: "The connection code exactly as the user pasted it." } }, ["code"]),
-    annotations: hints(false, false, false, true),
-  },
-  {
     name: "tabs_list", title: "List tabs",
     description: "List the open Firefox tabs: tabId, title, URL, whether each is active, and windowId.",
     inputSchema: obj({}), annotations: hints(true, false, false, true),
@@ -162,4 +156,8 @@ function checkArgs(tool, args) {
   return "";
 }
 
-module.exports = { TOOLS, TOOL_MAP, checkArgs };
+// Commands the MCP side may send through the host. wait and open_local never reach the add-on as such;
+// open_local asks for local_info and then opens the tab.
+const FORWARDED_CMDS = new Set([...TOOLS.map((t) => t.name).filter((n) => n !== "wait" && n !== "open_local"), "local_info"]);
+
+module.exports = { TOOLS, TOOL_MAP, FORWARDED_CMDS, checkArgs };

@@ -7,9 +7,9 @@ function showStatus(st) {
   $("enabled").checked = st.enabled;
   if (!st.enabled) { hero.dataset.state = "off"; $("status").textContent = "Paused"; $("detail").textContent = "Switch on to let Claude in"; }
   else if (st.connected) { hero.dataset.state = "connected"; $("status").textContent = "Connected"; $("detail").textContent = "Claude can use this Firefox"; }
-  else { hero.dataset.state = "waiting"; $("status").textContent = "Waiting for Claude…"; $("detail").textContent = "Open Setup & help to connect"; }
-  const err = !st.hasToken ? "No connection code yet. Open Setup & help." : st.lastError;
-  $("err").textContent = err || "";
+  else { hero.dataset.state = "waiting"; $("status").textContent = "Not connected"; $("detail").textContent = "Open Setup & help to install the helper"; }
+  const err = st.enabled && !st.connected && st.problem ? HELPER_HINTS[st.problem] : "";
+  $("err").textContent = err;
   $("err").hidden = !err;
 }
 
@@ -44,16 +44,14 @@ $("localEnabled").addEventListener("change", async (ev) => {
   setTimeout(refresh, 200);
 });
 $("copy").addEventListener("click", async () => {
-  const { token = "" } = await browser.storage.local.get("token");
-  let note = "No code yet. Open Setup & help.";
-  if (token) {
-    try { await navigator.clipboard.writeText(setupCommand(token)); note = "Copied. Paste it into a terminal."; }
-    catch (e) { note = "Copy failed. Use Setup & help."; }
-  }
+  let note;
+  try { await navigator.clipboard.writeText(INSTALL_COMMAND); note = "Copied. Paste it into a terminal."; }
+  catch (e) { note = "Copy failed. Use Setup & help."; }
   $("copied").textContent = note;
   setTimeout(() => { $("copied").textContent = ""; }, 3000);
 });
 $("opts").addEventListener("click", (e) => { e.preventDefault(); browser.runtime.openOptionsPage(); window.close(); });
 
+browser.runtime.sendMessage({ type: "retry" }).catch(() => {});
 refresh();
 setInterval(refresh, 1000);

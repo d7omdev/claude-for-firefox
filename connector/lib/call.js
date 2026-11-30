@@ -3,9 +3,8 @@ const { TOOLS, TOOL_MAP, checkArgs } = require("./tools");
 const { normalizeWebUrl, sleep } = require("./util");
 const { ONLY_WEB } = require("./messages");
 const { textResult, errorResult } = require("./results");
-const { connectFirefox } = require("./connect");
 const { connectionStatus } = require("./status");
-const { openLocal } = require("./local");
+const { openLocal } = require("./local-open");
 
 const isHistoryStep = (url) => /^(back|forward)$/i.test(String(url).trim());
 
@@ -28,7 +27,6 @@ async function callTool(link, name, args = {}) {
       await sleep(args.seconds * 1000);
       return textResult(`Waited ${args.seconds} s.`);
     }
-    if (name === "connect_firefox") return await connectFirefox(link, args.code);
     if (name === "connection_status") return textResult(await connectionStatus(link));
     if (name === "open_local") return textResult(await openLocal(link, args));
     if (name === "tab_open" || (name === "navigate" && !isHistoryStep(args.url))) {

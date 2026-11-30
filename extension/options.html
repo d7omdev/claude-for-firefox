@@ -19,7 +19,6 @@
     background: var(--sunken); border: 1.5px solid var(--line); border-radius: 10px;
   }
   textarea { width: 100%; margin-top: 10px; resize: vertical; }
-  #port { flex: none; width: 110px; }
   .toggle { display: flex; gap: 12px; align-items: center; font-weight: 600; cursor: pointer; }
   .toggle .switch { cursor: pointer; }
 </style>
@@ -27,27 +26,7 @@
 <body>
 <main>
   <h1>Advanced settings</h1>
-  <p class="lead">Most people never need this page. Need help? Open <a href="setup.html" target="_blank">Setup &amp; help</a>.</p>
-
-  <section class="card" aria-labelledby="code-title">
-    <h2 id="code-title">Connection code</h2>
-    <div class="row">
-      <input type="password" id="token" readonly autocomplete="off" spellcheck="false" aria-label="Connection code">
-      <button class="btn" id="copy" type="button">Copy</button>
-      <button class="btn" id="newcode" type="button">New code</button>
-    </div>
-    <p>After making a new code, copy the setup message again from <a href="setup.html" target="_blank">Setup &amp; help</a>. <span class="msg" id="codemsg" role="status"></span></p>
-  </section>
-
-  <section class="card" aria-labelledby="port-title">
-    <h2 id="port-title">Port</h2>
-    <div class="row">
-      <input type="number" id="port" min="1" max="65535" value="8765" aria-label="Port">
-      <button class="btn primary" id="save" type="button">Save</button>
-      <span class="msg" id="msg" role="status"></span>
-    </div>
-    <p>Only change this if another app uses 8765.</p>
-  </section>
+  <p class="lead">Most people never need this page. To install the helper or fix a connection, open <a href="setup.html" target="_blank">Setup &amp; help</a>.</p>
 
   <section class="card" aria-labelledby="folders-title">
     <h2 id="folders-title">Local folders</h2>

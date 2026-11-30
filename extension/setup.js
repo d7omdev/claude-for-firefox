@@ -1,16 +1,9 @@
 "use strict";
-const shellQuote = (s) => (/^[\w-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+const INSTALL_COMMAND = "npx claude-for-firefox install";
+const INSTALL_PROMPT = `Install Claude for Firefox for me by running: ${INSTALL_COMMAND} — then tell me to restart you.`;
 
-const setupCommand = (token) =>
-  `claude mcp add firefox -s user -e FF_BRIDGE_TOKEN=${shellQuote(token)} -- npx -y claude-for-firefox`;
-
-const setupPrompt = (token) =>
-  `Connect yourself to my Firefox. Run this command in my terminal, then tell me to restart you:\n\n${setupCommand(token)}`;
-
-const setupJson = (token) => JSON.stringify(
-  { mcpServers: { firefox: { command: "npx", args: ["-y", "claude-for-firefox"], env: { FF_BRIDGE_TOKEN: token } } } },
-  null,
-  2,
-);
-
-const maskCode = (token) => (token.length > 10 ? `${token.slice(0, 4)}…${token.slice(-4)}` : "…");
+const HELPER_HINTS = {
+  missing: "The helper isn't installed yet. Run the install command below.",
+  lost: "Firefox lost the helper. Run the install command again.",
+  failed: "The helper stopped right away. Run the install command again.",
+};

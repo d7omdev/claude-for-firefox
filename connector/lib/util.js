@@ -1,8 +1,6 @@
 "use strict";
 const crypto = require("node:crypto");
 
-const CODE_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
-
 // Only plain web addresses may be opened. Other schemes (calculator:, ms-settings:, search-ms:, vscode:, file:,
 // view-source:, moz-extension:, data:, javascript:, UNC paths...) could hand off to other programs or privileged pages.
 function normalizeWebUrl(input) {
@@ -27,10 +25,6 @@ function sameMajorMinor(a, b) {
   return x.length === 2 && y.length === 2 && x.every((n, i) => Number.isInteger(n) && n === y[i]);
 }
 
-function hmac(code, text) {
-  return crypto.createHmac("sha256", code).update(text).digest("hex");
-}
-
 function safeEqual(a, b) {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -39,4 +33,4 @@ function safeEqual(a, b) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = { CODE_PATTERN, normalizeWebUrl, sameMajorMinor, hmac, safeEqual, sleep };
+module.exports = { normalizeWebUrl, sameMajorMinor, safeEqual, sleep };

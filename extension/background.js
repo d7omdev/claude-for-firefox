@@ -1,20 +1,23 @@
-/* Claude Firefox Bridge: background page. Keeps a WebSocket to the local bridge and runs commands. */
+/* Claude for Firefox: background page. Talks to the local helper through native messaging and runs its commands. */
 "use strict";
 
-const DEFAULTS = { token: "", port: 8765, enabled: true };
+const HOST_NAME = "claude_for_firefox";
 const AUDIT_MAX = 300;
+const BACKOFF_MAX = 30000;
+const STABLE_MS = 2000;
 
-let settings = { ...DEFAULTS };
-let ws = null;
+let enabled = true;
+let port = null;
 let connected = false;
 let backoff = 1000;
 let reconnectTimer = null;
+let problem = ""; // "" | "missing" | "lost" | "failed"
 let lastError = "";
 
 // ---------------- badge / status ----------------
 function setBadge() {
   let text, color;
-  if (!settings.enabled) { text = "OFF"; color = "#808080"; }
+  if (!enabled) { text = "OFF"; color = "#808080"; }
   else if (connected) { text = "ON"; color = "#1a9c3a"; }
   else { text = "…"; color = "#c98a00"; }
   browser.browserAction.setBadgeText({ text });
@@ -22,24 +25,19 @@ function setBadge() {
 }
 
 function status() {
-  return {
-    enabled: settings.enabled,
-    connected,
-    port: settings.port,
-    hasToken: !!settings.token,
-    lastError,
-  };
+  return { enabled, connected, problem, lastError };
 }
 
 // ---------------- connection ----------------
 function disconnect() {
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
-  if (ws) {
-    const s = ws;
-    ws = null;
-    s.onopen = s.onmessage = s.onclose = s.onerror = null;
-    try { s.close(1000, "disabled"); } catch (e) { /* ignore */ }
+  if (port) {
+    const p = port;
+    port = null;
+    p.onMessage.removeListener(onHostMessage);
+    p.onDisconnect.removeListener(onHostGone);
+    try { p.disconnect(); } catch (e) { /* ignore */ }
   }
   connected = false;
   setBadge();
@@ -47,9 +45,9 @@ function disconnect() {
 
 function scheduleReconnect() {
   clearTimeout(reconnectTimer);
-  if (!settings.enabled) return;
+  if (!enabled) return;
   reconnectTimer = setTimeout(connect, backoff);
-  backoff = Math.min(backoff * 2, 10000);
+  backoff = Math.min(backoff * 2, BACKOFF_MAX);
 }
 
 // Only plain web addresses may be opened (the bridge checks this too). Other schemes such as calculator:,
@@ -70,98 +68,68 @@ function webUrlOrThrow(input) {
   return u.href;
 }
 
-function randomHex(bytes) {
-  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function hmacHex(key, text) {
-  const enc = new TextEncoder();
-  const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", k, enc.encode(text));
-  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
-}
+let connectedAt = 0;
 
 function connect() {
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
-  if (!settings.enabled) { setBadge(); return; }
-  if (ws) return;
-  if (!settings.token) { lastError = "No token set (open the add-on options)."; setBadge(); scheduleReconnect(); return; }
-  let s;
+  if (!enabled) { setBadge(); return; }
+  if (port) return;
+  let p;
   try {
-    s = new WebSocket(`ws://127.0.0.1:${settings.port}`);
+    p = browser.runtime.connectNative(HOST_NAME);
   } catch (e) {
-    lastError = String(e);
+    problem = "failed";
+    lastError = String(e.message || e);
+    setBadge();
     scheduleReconnect();
     return;
   }
-  ws = s;
-  // Login (protocol v2). Nothing is sent until the bridge's challenge arrives, the connection code itself is never
-  // sent, and commands are accepted only after the bridge proves it knows the code. A program squatting on the
-  // port therefore learns nothing it can reuse and can't drive the browser.
-  let authed = false;
-  let expectedProof = null;
-  s.onmessage = async (ev) => {
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch (e) { return; }
-    if (!authed) {
-      if (msg.type === "challenge" && msg.v === 2 && typeof msg.nonce === "string" && /^[0-9a-f]{32,128}$/.test(msg.nonce) && !expectedProof) {
-        const cnonce = randomHex(32);
-        const token = settings.token;
-        expectedProof = await hmacHex(token, `server|${msg.nonce}|${cnonce}`);
-        const proof = await hmacHex(token, `client|${msg.nonce}|${cnonce}`);
-        if (ws === s) s.send(JSON.stringify({ type: "hello", v: 2, cnonce, proof, version: browser.runtime.getManifest().version }));
-        return;
-      }
-      if (msg.type === "welcome" && expectedProof && typeof msg.proof === "string" && msg.proof === expectedProof) {
-        authed = true;
-        connected = true;
-        backoff = 1000;
-        lastError = "";
-        setBadge();
-        return;
-      }
-      // Anything else before a verified welcome (including commands) means this isn't the real bridge.
-      lastError = "Something on the port couldn't prove it knows the connection code. Close other programs using it, or change the port.";
-      try { s.close(4003); } catch (e) { /* ignore */ }
-      return;
-    }
-    if (msg.id != null && typeof msg.cmd === "string") handleRequest(s, msg);
-  };
-  s.onclose = (ev) => {
-    if (ws !== s) return;
-    ws = null;
-    connected = false;
-    if (ev.code === 4003 && !lastError.startsWith("Something on the port")) lastError = "The bridge didn't accept the connection code. Copy it again and give it to Claude.";
-    else if (ev.code === 4000) lastError = "Replaced by another connection.";
-    setBadge();
-    scheduleReconnect();
-  };
-  s.onerror = () => { /* failed connects are normal while Claude is closed */ };
+  port = p;
+  p.onMessage.addListener(onHostMessage);
+  p.onDisconnect.addListener(onHostGone);
+  p.postMessage({ type: "hello", version: browser.runtime.getManifest().version });
 }
 
-const newConnectionCode = () => randomHex(32);
+function onHostMessage(msg) {
+  if (msg && msg.type === "ready") {
+    connected = true;
+    connectedAt = Date.now();
+    backoff = 1000;
+    problem = "";
+    lastError = "";
+    setBadge();
+    return;
+  }
+  if (msg && msg.id != null && typeof msg.cmd === "string") handleRequest(msg);
+}
+
+function onHostGone(p) {
+  if (port !== p) return;
+  const detail = (p.error && p.error.message) || (browser.runtime.lastError && browser.runtime.lastError.message) || "";
+  const wasStable = connected && Date.now() - connectedAt >= STABLE_MS;
+  port = null;
+  connected = false;
+  if (/no such native application|not found|not allowed|doesn't exist|does not exist/i.test(detail)) problem = "missing";
+  else if (wasStable) problem = "lost";
+  else problem = "failed";
+  lastError = detail;
+  setBadge();
+  scheduleReconnect();
+}
 
 async function loadSettings() {
-  let st = await browser.storage.local.get(["token", "port", "enabled"]);
-  if (!st.token) {
-    await browser.storage.local.set({ token: newConnectionCode() });
-    st = await browser.storage.local.get(["token", "port", "enabled"]);
-  }
-  settings = {
-    token: st.token || "",
-    port: parseInt(st.port, 10) || DEFAULTS.port,
-    enabled: st.enabled !== undefined ? !!st.enabled : DEFAULTS.enabled,
-  };
+  const st = await browser.storage.local.get("enabled");
+  enabled = st.enabled !== undefined ? !!st.enabled : true;
+  browser.storage.local.remove(["token", "port"]).catch(() => {});
 }
 
 browser.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== "local") return;
-  if (!("token" in changes || "port" in changes || "enabled" in changes)) return;
+  if (area !== "local" || !("enabled" in changes)) return;
   await loadSettings();
   disconnect();
   backoff = 1000;
-  if (settings.enabled) connect();
+  if (enabled) connect();
 });
 
 // ---------------- audit log ----------------
@@ -337,8 +305,11 @@ function summarize(cmd, args, result) {
   return s.slice(0, 200);
 }
 
-async function handleRequest(sock, msg) {
+async function handleRequest(msg) {
   const { id, cmd, args = {} } = msg;
+  const replyPort = port;
+  const reply = (body) => { if (replyPort && port === replyPort) replyPort.postMessage({ id, ...body }); };
+  if (!enabled) { reply({ ok: false, error: "Claude for Firefox is switched off in Firefox." }); return; }
   let url = "";
   try {
     const t = await resolveTab(args.tabId).catch(() => null);
@@ -349,20 +320,21 @@ async function handleRequest(sock, msg) {
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
     const result = await fn(args);
     if (cmd !== "local_config") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
-    if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id, ok: true, result }));
+    reply({ ok: true, result });
   } catch (e) {
     const error = (e && e.message) || String(e);
     audit({ time: new Date().toISOString(), cmd, url, summary: `ERROR: ${error}`.slice(0, 200) });
-    if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id, ok: false, error }));
+    reply({ ok: false, error });
   }
 }
 
 // ---------------- popup messaging ----------------
 browser.runtime.onMessage.addListener((msg) => {
-  if (msg && msg.type === "status") return Promise.resolve(status());
-  if (msg && msg.type === "new-code") {
-    const token = newConnectionCode();
-    return browser.storage.local.set({ token }).then(() => ({ token }));
+  if (!msg) return undefined;
+  if (msg.type === "status") return Promise.resolve(status());
+  if (msg.type === "retry") {
+    if (enabled && !port) { backoff = 1000; connect(); }
+    return Promise.resolve(status());
   }
   return undefined;
 });

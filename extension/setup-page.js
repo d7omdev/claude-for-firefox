@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 
-const BUILDERS = { command: setupCommand, prompt: setupPrompt, json: setupJson };
+const TEXTS = { command: INSTALL_COMMAND, prompt: INSTALL_PROMPT };
 
 const EXAMPLES = [
   "Open Wikipedia in Firefox and summarise today's featured article.",
@@ -10,18 +10,12 @@ const EXAMPLES = [
   "Go to my inbox tab and list the emails from this week that need a reply.",
 ];
 
-let token = "";
-
-const MASK_SLOT = "CODE";
-
 function render() {
-  const mask = token ? maskCode(token) : "…";
-  for (const el of document.querySelectorAll("[data-show]")) el.textContent = BUILDERS[el.dataset.show](MASK_SLOT).replace(MASK_SLOT, mask);
-  for (const b of document.querySelectorAll("[data-build]")) b.disabled = !token;
+  for (const el of document.querySelectorAll("[data-show]")) el.textContent = TEXTS[el.dataset.show];
 }
 
 async function copyFrom(button) {
-  const text = button.dataset.build ? BUILDERS[button.dataset.build](token) : button.dataset.text;
+  const text = button.dataset.build ? TEXTS[button.dataset.build] : button.dataset.text;
   const label = button.textContent;
   let note = "Copied.";
   try {
@@ -52,11 +46,13 @@ function renderExamples() {
   }
 }
 
+const WAITING_SUB = "Run the command below in a terminal. This page updates by itself.";
+
 function view(st) {
-  if (!st) return { state: "waiting", title: "Waiting for Claude…", sub: "Copy the message below into Claude Code. This page updates by itself." };
+  if (!st) return { state: "waiting", title: "Waiting for Claude…", sub: WAITING_SUB };
   if (!st.enabled) return { state: "paused", title: "Paused", sub: "Claude for Firefox is switched off, so Claude can't reach your browser." };
-  if (st.connected) return { state: "connected", title: "Connected ✓", sub: "Claude can now use your Firefox. Try one of the ideas below." };
-  return { state: "waiting", title: "Waiting for Claude…", sub: "Copy the message below into Claude Code. This page updates by itself.", err: st.lastError };
+  if (st.connected) return { state: "connected", title: "Connected ✓", sub: "The helper is running. Restart Claude if you just installed it, then try one of the ideas below." };
+  return { state: "waiting", title: "Waiting for Claude…", sub: WAITING_SUB, err: HELPER_HINTS[st.problem] };
 }
 
 async function refreshStatus() {
@@ -76,12 +72,6 @@ $("resume").addEventListener("click", async () => {
   setTimeout(refreshStatus, 300);
 });
 
-$("newcode").addEventListener("click", async () => {
-  if (!confirm("Make a new connection code? Claude will stop connecting until you copy the message again with the new code.")) return;
-  await browser.runtime.sendMessage({ type: "new-code" });
-  $("newcode-msg").textContent = "New code made. Now copy the message again.";
-});
-
 $("another").addEventListener("click", () => {
   const other = $("other");
   other.classList.add("shown");
@@ -96,15 +86,11 @@ document.addEventListener("click", (e) => {
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local") return;
-  if (changes.token) { token = changes.token.newValue || ""; render(); }
-  if (changes.enabled) refreshStatus();
+  if (area === "local" && changes.enabled) refreshStatus();
 });
 
-(async () => {
-  renderExamples();
-  ({ token = "" } = await browser.storage.local.get("token"));
-  render();
-  refreshStatus();
-  setInterval(refreshStatus, 1000);
-})();
+renderExamples();
+render();
+browser.runtime.sendMessage({ type: "retry" }).catch(() => {});
+refreshStatus();
+setInterval(refreshStatus, 1000);

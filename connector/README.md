@@ -2,44 +2,61 @@
 
 Lets Claude (Claude Code, Claude Desktop, or any MCP client) use your own Firefox: open tabs, read pages, click and type, with your sign-ins. It is the small program on the Claude side of the **Claude for Firefox** add-on, and it does nothing without the add-on.
 
-Everything stays on your computer. The connector only listens on `127.0.0.1` and only the add-on, holding your private connection code, can talk to it.
+Everything stays on your computer. Firefox starts a small helper only for the add-on, and Claude talks to it through a private file in your user folder. There is no port to open and nothing to copy or paste.
 
 ## Set up
 
 1. Install the **Claude for Firefox** add-on in Firefox.
-2. Click the add-on's toolbar icon, then **Copy setup command**. It already contains your connection code.
-3. Paste it into a terminal and run it. For Claude Code it looks like this:
+2. Run this in a terminal:
 
    ```
-   claude mcp add firefox -s user -e FF_BRIDGE_TOKEN=<your-code> -- npx -y claude-for-firefox
+   npx claude-for-firefox install
    ```
 
-4. Restart Claude. The add-on's toolbar badge turns green **ON**.
+3. Restart Claude (Claude Code or Claude Desktop). The add-on's toolbar badge turns green **ON**.
 
-You need [Node.js](https://nodejs.org) 18 or newer.
+You need [Node.js](https://nodejs.org) 18 or newer. If the add-on page is already open, reload it after installing.
+
+The install command copies the helper into your user folder (so it keeps working after npx's cache is cleaned), tells Firefox about it, and adds a `firefox` server to Claude Code. Run it again any time to update; it is safe to repeat. Use `--no-claude` to skip the Claude Code step.
+
+### Which browsers
+
+Firefox, plus the Firefox-based browsers Zen, LibreWolf, Floorp and Waterfox when their profile folder exists on your computer (the install summary says "Set up for: ..."). Snap and Flatpak builds of Firefox are not supported yet, because they can't see the helper in your user folder.
+
+### Local folders
+
+Pages opened from an approved local folder are served by the helper and can read any of your approved folders, not only their own. Approve only folders you are happy to expose to those pages. The add-on refuses your home folder and filesystem roots.
 
 ### Claude Desktop or another MCP client
 
-Add this to the client's MCP settings (use the code from the add-on's Options page):
+The install command prints the exact settings for your computer. They look like this:
 
 ```json
 {
   "mcpServers": {
     "firefox": {
-      "command": "npx",
-      "args": ["-y", "claude-for-firefox"],
-      "env": { "FF_BRIDGE_TOKEN": "<your-code>" }
+      "command": "/path/to/node",
+      "args": ["/path/to/claude-for-firefox/app/index.js"]
     }
   }
 }
 ```
 
+## Uninstall
+
+```
+npx claude-for-firefox uninstall
+```
+
+This removes the helper, its Firefox registration and the Claude Code entry. Then remove the add-on from Firefox.
+
 ## Troubleshooting
 
-- **`npx: command not found`, or it complains about the Node version.** Install Node.js 18 or newer from nodejs.org, then restart Claude.
-- **The badge isn't ON.** Make sure Claude is running with the connector set up, and that the add-on is enabled. Ask Claude to run `connection_status`; it explains what is missing.
-- **Code mismatch.** Click the add-on icon, **Copy setup command**, and run it again. Or open the add-on's Options page, copy the code, and paste it to Claude, which will save it.
-- **Port in use.** The connector uses port 8765. Another copy of the connector sharing it is fine. If something else uses the port, set `FF_BRIDGE_PORT` to another number (for example in the `-e` options above) and set the same number in the add-on's Options page.
+- **`npx: command not found`, or it complains about the Node version.** Install Node.js 18 or newer from nodejs.org, then run the install command again.
+- **The badge isn't ON.** Run the install command again, then click the add-on's toolbar icon. Make sure the add-on is enabled. Ask Claude to run `connection_status`; it explains what is missing.
+- **Claude says Firefox isn't connected.** Firefox must be open with the add-on switched on. Claude can be started before or after Firefox.
+- **Claude doesn't list any Firefox tools.** Restart Claude after installing.
+- **Moved Node.js or changed its version.** Run the install command again so the helper points at the new one.
 
 ## Not affiliated
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Claude for Firefox",
-  "version": "1.1.0",
-  "description": "Lets Claude (Claude Code and other MCP clients) control this browser through a local, code-protected connection, with a visible agent cursor. Unofficial; not affiliated with Anthropic or Mozilla.",
+  "version": "1.2.0",
+  "description": "Lets Claude (Claude Code and other MCP clients) control this browser through a small local helper, with a visible agent cursor. Unofficial; not affiliated with Anthropic or Mozilla.",
   "browser_specific_settings": {
     "gecko": {
       "id": "claude-for-firefox@d7om.dev",
@@ -19,7 +19,8 @@
     "activeTab",
     "<all_urls>",
     "storage",
-    "clipboardWrite"
+    "clipboardWrite",
+    "nativeMessaging"
   ],
   "background": {
     "scripts": [
