@@ -1,4 +1,5 @@
 /* Claude Firefox Bridge: content script, injected on demand. */
+import { originOf } from "./lib/origin";
 import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
 
 (() => {
@@ -544,13 +545,14 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
     return center(el);
   }
 
-  const normHost = (h: string): string => h.toLowerCase().replace(/^www\./, "");
-
-  // The background records the tab's host when the command starts. If the page moved elsewhere while the cursor
-  // glided, input would land on a site Claude never chose, so nothing is done.
+  // The background records the tab's origin (scheme, host, port) when the command starts. If the page moved elsewhere
+  // while the cursor glided, input would land on a site Claude never chose, so nothing is done. Only an absent value
+  // skips the check; an empty one matches no page.
   function assertHost(cmd: string, expected: string | undefined): void {
-    if (!expected || normHost(location.hostname) === normHost(expected)) return;
-    throw new Error(`Stopped: the tab moved from ${normHost(expected)} to ${normHost(location.hostname)} during ${cmd}. Nothing was done. Take a screenshot or read_page, then retry.`);
+    if (expected === undefined) return;
+    const now = originOf(location.href) ?? location.origin;
+    if (now === expected) return;
+    throw new Error(`Stopped: the tab moved from ${expected || "an unknown page"} to ${now} during ${cmd}. Nothing was done. Take a screenshot or read_page, then retry.`);
   }
 
   const frame = (): Promise<void> => new Promise((resolve) => {

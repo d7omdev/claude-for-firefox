@@ -9,6 +9,10 @@ export const ACTIVE_WINDOW_MS = 120_000;
 export const QUEUE_MAX = 20;
 export const MESSAGE_MAX = 500;
 
+export const DEFAULT_DIALOG_MODE: DialogMode = "dismiss";
+export const REPORT_CAP = 20;
+export const TOAST_GAP_MS = 500;
+
 export const isDialogMode = (v: unknown): v is DialogMode => v === "accept" || v === "dismiss" || v === "off";
 
 // null means the real dialog shows: Claude has not touched this tab recently, or the user chose to see them.
@@ -25,3 +29,25 @@ export function decide(state: DialogState, now: number, kind: DialogKind, defaul
 export interface DialogReport { kind: DialogKind; message: string; label: string }
 
 export const dialogLine = (r: DialogReport): string => `Dialog: ${r.kind}(${JSON.stringify(r.message)}) → ${r.label}`;
+
+// Bounds what a page that fires dialogs in a loop can make the add-on report or show.
+export function createReportLimiter(cap = REPORT_CAP, gapMs = TOAST_GAP_MS) {
+  const counts = new Map<number, number>();
+  const lastToast = new Map<number, number>();
+  return {
+    newWindow(tabId: number): void { counts.delete(tabId); },
+    admit(tabId: number): boolean {
+      const n = counts.get(tabId) ?? 0;
+      if (n >= cap) return false;
+      counts.set(tabId, n + 1);
+      return true;
+    },
+    toastNow(tabId: number, now: number): boolean {
+      if (now - (lastToast.get(tabId) ?? -Infinity) < gapMs) return false;
+      lastToast.set(tabId, now);
+      return true;
+    },
+    forget(tabId: number): void { counts.delete(tabId); lastToast.delete(tabId); },
+    clear(): void { counts.clear(); lastToast.clear(); },
+  };
+}

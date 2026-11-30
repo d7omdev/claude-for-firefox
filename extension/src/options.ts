@@ -1,5 +1,5 @@
 import { $ } from "./setup";
-import { isDialogMode } from "./lib/dialog";
+import { DEFAULT_DIALOG_MODE, isDialogMode } from "./lib/dialog";
 
 const flash = (id: string, text: string, ms = 2500): void => { $(id).textContent = text; setTimeout(() => { $(id).textContent = ""; }, ms); };
 
@@ -7,11 +7,13 @@ const isRootOrHome = (f: string): boolean => /^([a-zA-Z]:)?$|^\/(root|home\/[^/]
 
 const enabledBox = $<HTMLInputElement>("localEnabled");
 const foldersArea = $<HTMLTextAreaElement>("localFolders");
+const uploadsBox = $<HTMLInputElement>("uploadsEnabled");
 const showFolders = (): void => { $("foldersBox").hidden = !enabledBox.checked; };
 
 async function load(): Promise<void> {
-  const { localEnabled = false, localFolders = [] } = (await browser.storage.local.get(["localEnabled", "localFolders"])) as { localEnabled?: boolean; localFolders?: string[] };
+  const { localEnabled = false, localFolders = [], uploadsEnabled = false } = (await browser.storage.local.get(["localEnabled", "localFolders", "uploadsEnabled"])) as { localEnabled?: boolean; localFolders?: string[]; uploadsEnabled?: boolean };
   enabledBox.checked = !!localEnabled;
+  uploadsBox.checked = !!uploadsEnabled;
   showFolders();
   foldersArea.value = localFolders.join("\n");
 }
@@ -21,6 +23,7 @@ enabledBox.addEventListener("change", async (e) => {
   await browser.storage.local.set({ localEnabled: (e.target as HTMLInputElement).checked });
   showFolders();
 });
+uploadsBox.addEventListener("change", () => { browser.storage.local.set({ uploadsEnabled: uploadsBox.checked }); });
 $("saveLocal").addEventListener("click", async () => {
   const folders = foldersArea.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => s.replace(/[\\/]+$/, ""));
   const tooBroad = folders.find(isRootOrHome);
@@ -39,7 +42,7 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 const modeInputs = document.querySelectorAll<HTMLInputElement>("input[name=dialogMode]");
 browser.storage.local.get("dialogMode").then(({ dialogMode }) => {
-  const mode = isDialogMode(dialogMode) ? dialogMode : "accept";
+  const mode = isDialogMode(dialogMode) ? dialogMode : DEFAULT_DIALOG_MODE;
   for (const input of modeInputs) input.checked = input.value === mode;
 });
 for (const input of modeInputs) input.addEventListener("change", () => { if (input.checked) browser.storage.local.set({ dialogMode: input.value }); });

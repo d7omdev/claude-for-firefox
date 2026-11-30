@@ -3,6 +3,8 @@ import { clip } from "./console-report";
 
 const SECRET_NAME = /token|key|secret|sig|auth|code|session|sid|pass|otp|state|nonce|jwt|access|refresh|credential/i;
 
+const RAW_MAX = 4000;
+
 const decoded = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
 
 function redactPairs(raw: string): string {
@@ -15,9 +17,10 @@ function redactPairs(raw: string): string {
 }
 
 // Request URLs are stored for Claude to read, so credentials in them must not be.
-export function redactUrl(raw: string): string {
-  const scheme = /^(data|blob):/i.exec(raw);
-  if (scheme) return `${scheme[1]!.toLowerCase()}: (${raw.length} chars)`;
+export function redactUrl(full: string): string {
+  const scheme = /^(data|blob):/i.exec(full);
+  if (scheme) return `${scheme[1]!.toLowerCase()}: (${full.length} chars)`;
+  const raw = full.length > RAW_MAX ? full.slice(0, RAW_MAX) : full;
   let u: URL;
   try { u = new URL(raw); } catch { return clip(redact(raw), 2000); }
   u.username = "";

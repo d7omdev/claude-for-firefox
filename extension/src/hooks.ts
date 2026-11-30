@@ -5,7 +5,7 @@ import { redact } from "./lib/redact";
 import { createRing } from "./lib/ring";
 import { describeArgs, errorText } from "./lib/describe";
 import { RING_CAP, clip, formatReport, type ConsoleLevel, type ConsoleEntry, type ReportQuery } from "./lib/console-report";
-import { decide, dialogLine, isDialogMode, MESSAGE_MAX, type DialogKind, type DialogState } from "./lib/dialog";
+import { DEFAULT_DIALOG_MODE, decide, dialogLine, isDialogMode, MESSAGE_MAX, type DialogKind, type DialogState } from "./lib/dialog";
 
 (() => {
   if (window.__claudeHooksLoaded) return;
@@ -14,10 +14,11 @@ import { decide, dialogLine, isDialogMode, MESSAGE_MAX, type DialogKind, type Di
   const since = Date.now();
   const late = document.readyState !== "loading";
   const ring = createRing<ConsoleEntry>(RING_CAP);
-  let dialogs: DialogState = { until: 0, mode: "accept" };
+  let dialogs: DialogState = { until: 0, mode: DEFAULT_DIALOG_MODE };
+  let recording = true;
 
   function record(level: ConsoleLevel, text: string): void {
-    ring.push({ t: Date.now(), level, text: clip(redact(text)) });
+    if (recording) ring.push({ t: Date.now(), level, text: clip(redact(clip(text, 8000))) });
   }
 
   const page = window.wrappedJSObject;
@@ -41,7 +42,7 @@ import { decide, dialogLine, isDialogMode, MESSAGE_MAX, type DialogKind, type Di
   }
 
   function report(kind: DialogKind, message: string, label: string): void {
-    const text = clip(redact(message), MESSAGE_MAX);
+    const text = clip(redact(clip(message, 8000)), MESSAGE_MAX);
     browser.runtime.sendMessage({ type: "dialog", kind, message: text, label }).catch(() => {});
     record("info", dialogLine({ kind, message: text, label }));
   }
@@ -98,7 +99,8 @@ import { decide, dialogLine, isDialogMode, MESSAGE_MAX, type DialogKind, type Di
     return undefined;
   });
 
-  browser.runtime.sendMessage({ type: "dialogs_query" }).then((a: Partial<DialogState> | undefined) => {
+  browser.runtime.sendMessage({ type: "dialogs_query" }).then((a: (Partial<DialogState> & { private?: boolean }) | undefined) => {
+    if (a?.private) { recording = false; ring.clear(); }
     if (a && typeof a.until === "number" && isDialogMode(a.mode)) dialogs = { until: a.until, mode: a.mode };
   }).catch(() => {});
 })();

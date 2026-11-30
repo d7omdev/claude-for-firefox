@@ -2,7 +2,8 @@
 import type { AuditEntry, BridgeStatus, HostProblem } from "./setup";
 import { createNetworkLog, statusProblem, type NetEvent, type NetworkQuery } from "./lib/network";
 import { loadUploads } from "./lib/upload";
-import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
+import { originOf } from "./lib/origin";
+import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, TOAST_GAP_MS, DEFAULT_DIALOG_MODE, createReportLimiter, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
 
 const HOST_NAME = "claude_for_firefox";
 const AUDIT_MAX = 300;
@@ -16,7 +17,7 @@ let backoff = 1000;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let problem: HostProblem = "";
 let lastError = "";
-let dialogMode: DialogMode = "accept";
+let dialogMode: DialogMode = DEFAULT_DIALOG_MODE;
 
 // ---------------- badge / status ----------------
 function setBadge(): void {
@@ -127,7 +128,7 @@ async function loadSettings(): Promise<void> {
   const st = await browser.storage.local.get("enabled");
   enabled = st.enabled !== undefined ? !!st.enabled : true;
   const { dialogMode: mode } = await browser.storage.local.get("dialogMode");
-  dialogMode = isDialogMode(mode) ? mode : "accept";
+  dialogMode = isDialogMode(mode) ? mode : DEFAULT_DIALOG_MODE;
   browser.storage.local.remove(["token", "port"]).catch(() => {});
 }
 
@@ -135,6 +136,7 @@ browser.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local" || !("enabled" in changes || "dialogMode" in changes)) return;
   await loadSettings();
   if (!("enabled" in changes)) return;
+  if (!enabled) await stopDialogs();
   await syncHooks();
   syncNetwork();
   disconnect();
@@ -146,16 +148,22 @@ browser.storage.onChanged.addListener(async (changes, area) => {
 // Registered only while the add-on is on, so a switched-off add-on leaves every new page's console untouched.
 let hooksRegistration: browser.contentScripts.RegisteredContentScript | null = null;
 
-async function syncHooks(): Promise<void> {
-  if (enabled && !hooksRegistration) {
-    hooksRegistration = await browser.contentScripts.register({
-      matches: ["<all_urls>"], js: [{ file: "hooks.js" }], runAt: "document_start", allFrames: true, matchAboutBlank: true,
-    });
-  } else if (!enabled && hooksRegistration) {
-    const r = hooksRegistration;
-    hooksRegistration = null;
-    await r.unregister();
-  }
+// Calls run one after another, so quick on/off toggles can't register the script twice or lose a registration.
+let hooksChain: Promise<void> = Promise.resolve();
+
+function syncHooks(): Promise<void> {
+  hooksChain = hooksChain.then(async () => {
+    if (enabled && !hooksRegistration) {
+      hooksRegistration = await browser.contentScripts.register({
+        matches: ["<all_urls>"], js: [{ file: "hooks.js" }], runAt: "document_start", allFrames: true, matchAboutBlank: true,
+      });
+    } else if (!enabled && hooksRegistration) {
+      const r = hooksRegistration;
+      hooksRegistration = null;
+      await r.unregister();
+    }
+  }).catch(() => {});
+  return hooksChain;
 }
 
 // ---------------- network log ----------------
@@ -185,16 +193,51 @@ function dialogState(tabId: number): { until: number; mode: DialogMode } {
   return { until: agentActive.get(tabId) ?? 0, mode: dialogMode };
 }
 
+const reports = createReportLimiter();
+const toastPending = new Map<number, { n: number }>();
+
+// Switched off: pages must stop answering dialogs at once, not when the window runs out.
+async function stopDialogs(): Promise<void> {
+  agentActive.clear();
+  dialogQueue.clear();
+  reports.clear();
+  const tabs = await browser.tabs.query({}).catch(() => []);
+  for (const t of tabs) {
+    if (t.id !== undefined) browser.tabs.sendMessage(t.id, { __claudeHooks: true, cmd: "dialogs_until", args: { until: 0, mode: dialogMode } }).catch(() => {});
+  }
+}
+
 // Tells every frame of the tab that Claude is driving it, so their dialogs can be answered.
 function markActive(tabId: number): void {
+  if ((agentActive.get(tabId) ?? 0) < Date.now()) reports.newWindow(tabId);
   agentActive.set(tabId, Date.now() + ACTIVE_WINDOW_MS);
   browser.tabs.sendMessage(tabId, { __claudeHooks: true, cmd: "dialogs_until", args: dialogState(tabId) }).catch(() => {});
 }
 
+const sendToast = (tabId: number, text: string): void => {
+  browser.tabs.sendMessage(tabId, { __claude: true, cmd: "toast", args: { text } }, { frameId: 0 }).catch(() => {});
+};
+
+// At most one toast per TOAST_GAP_MS; the ones in between are folded into a single follow-up.
+function toast(tabId: number, r: DialogReport): void {
+  if (reports.toastNow(tabId, Date.now())) { sendToast(tabId, `Claude answered: ${r.kind} → ${r.label}`); return; }
+  const waiting = toastPending.get(tabId);
+  if (waiting) { waiting.n++; return; }
+  const entry = { n: 1 };
+  toastPending.set(tabId, entry);
+  setTimeout(() => {
+    toastPending.delete(tabId);
+    reports.toastNow(tabId, Date.now());
+    sendToast(tabId, `Claude answered ${entry.n} more dialog${entry.n > 1 ? "s" : ""}`);
+  }, TOAST_GAP_MS);
+}
+
+// Past the cap the page's dialogs are still answered, just not reported.
 function queueDialog(tabId: number, r: DialogReport): void {
+  if (!reports.admit(tabId)) return;
   const list = [...(dialogQueue.get(tabId) ?? []), dialogLine(r)].slice(-QUEUE_MAX);
   dialogQueue.set(tabId, list);
-  browser.tabs.sendMessage(tabId, { __claude: true, cmd: "toast", args: { text: `Claude answered: ${r.kind} → ${r.label}` } }, { frameId: 0 }).catch(() => {});
+  toast(tabId, r);
 }
 
 function withDialogs(tabId: number | undefined, result: unknown): unknown {
@@ -206,7 +249,7 @@ function withDialogs(tabId: number | undefined, result: unknown): unknown {
   return result;
 }
 
-browser.tabs.onRemoved.addListener((id) => { agentActive.delete(id); dialogQueue.delete(id); netLog.remove(id); });
+browser.tabs.onRemoved.addListener((id) => { agentActive.delete(id); dialogQueue.delete(id); reports.forget(id); netLog.remove(id); });
 
 // ---------------- audit log ----------------
 let auditChain: Promise<void> = Promise.resolve();
@@ -298,16 +341,20 @@ async function ensureContent(tab: browser.tabs.Tab): Promise<void> {
 // Commands that deliver input to the page. The page re-checks the host right before acting.
 const INPUT_CMDS: ReadonlySet<string> = new Set(["click", "type", "key", "form_input", "scroll", "hover", "drag", "file_upload"]);
 
-function hostOf(url: string | undefined): string | undefined {
-  try { return url ? new URL(url).hostname : undefined; } catch { return undefined; }
-}
-
 async function content(tabId: number | undefined, cmd: string, args: CmdArgs): Promise<{ tab: browser.tabs.Tab; result: unknown }> {
   const tab = await pageTab(tabId);
-  const pinned = typeof args._expectHost === "string" ? args._expectHost : undefined;
-  const expectHost = INPUT_CMDS.has(cmd) ? pinned ?? hostOf(tab.url) : undefined;
   await ensureContent(tab);
-  const sent = expectHost ? { ...args, _expectHost: expectHost } : args;
+  let expectHost: string | undefined;
+  if (INPUT_CMDS.has(cmd)) {
+    // "" is a real value (it matches no page). Only an absent pin is re-read, right before acting.
+    expectHost = typeof args._expectHost === "string" ? args._expectHost : undefined;
+    if (expectHost === undefined) {
+      const fresh = await browser.tabs.get(idOf(tab));
+      expectHost = isPrivileged(fresh.url) ? undefined : originOf(fresh.url);
+      if (expectHost === undefined) throw new Error(`Nothing was done: this tab is blank or not an ordinary web page (${fresh.url || "unknown"}). Open a page first.`);
+    }
+  }
+  const sent = expectHost !== undefined ? { ...args, _expectHost: expectHost } : args;
   const res = (await browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args: sent }, { frameId: 0 })) as PageReply | undefined;
   if (!res) throw new Error("No response from page.");
   if (!res.ok) throw new Error(res.error);
@@ -342,6 +389,12 @@ async function readyForCapture(tabId: number | undefined): Promise<Viewport & { 
   return { tab, ...(vp.result as Viewport) };
 }
 
+// captureVisibleTab takes whatever tab is showing, so a switch or navigation mid-capture would leak another page.
+async function assertUnchanged(before: browser.tabs.Tab): Promise<void> {
+  const now = await browser.tabs.get(idOf(before)).catch(() => null);
+  if (!now || !now.active || now.url !== before.url) throw new Error("The tab changed during the screenshot. Try again.");
+}
+
 function sendToPage(tab: browser.tabs.Tab, cmd: string, args: unknown): void {
   browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args }, { frameId: 0 }).catch(() => {});
 }
@@ -357,7 +410,7 @@ const commands: Record<string, Command> = {
 
   async tab_host({ tabId }) {
     const tab = await resolveTab(tabId);
-    return { tabId: idOf(tab), host: hostOf(tab.url) ?? null };
+    return { tabId: idOf(tab), origin: originOf(tab.url) ?? null };
   },
 
   async tab_open({ url }) {
@@ -399,6 +452,7 @@ const commands: Record<string, Command> = {
     const { tab, width, height } = await readyForCapture(tabId);
     await sleep(60);
     const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId!, { format: "png" });
+    await assertUnchanged(tab);
     const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext("2d")!;
@@ -421,10 +475,11 @@ const commands: Record<string, Command> = {
     const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId!, {
       format: "png", rect: { x: left + scrollX, y: top + scrollY, width: w, height: h }, scale: px,
     });
+    await assertUnchanged(tab);
     const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
     const region = { x: left, y: top, width: w, height: h };
     sendToPage(tab, "flash_region", region);
-    return { data: dataUrl.split(",")[1] ?? "", region, outWidth: bmp.width, outHeight: bmp.height, tabId: tab.id };
+    return { data: dataUrl.split(",")[1] ?? "", region, outWidth: bmp.width, outHeight: bmp.height, tabId: tab.id, url: tab.url };
   },
 
   async resize_window({ tabId, width, height }) {
@@ -445,6 +500,7 @@ const commands: Record<string, Command> = {
 
   async read_console_messages({ tabId, ...query }) {
     const tab = await pageTab(tabId);
+    if (tab.incognito) throw new Error("Console capture is off in private windows.");
     await ensureHooks(tab);
     const text = await browser.tabs.sendMessage(idOf(tab), { __claudeHooks: true, cmd: "console_read", args: query }, { frameId: 0 }) as string | undefined;
     if (typeof text !== "string") throw new Error("Console capture is not running on this page. Reload the tab and try again.");
@@ -462,14 +518,16 @@ const commands: Record<string, Command> = {
   },
 
   async file_upload(args) {
+    const { localEnabled = false, uploadsEnabled = false } = (await browser.storage.local.get(["localEnabled", "uploadsEnabled"])) as { localEnabled?: boolean; uploadsEnabled?: boolean };
+    if (!localEnabled || !uploadsEnabled) throw new Error("File uploads are off. The user can allow them in the Claude for Firefox add-on's Options page, under Local folders.");
     const files = await loadUploads(args.files);
     return (await content(args.tabId, "file_upload", { ...args, files })).result;
   },
 
   // Local folders: off unless the user turns them on, and only the folders the user typed into Options.
   async local_config() {
-    const { localEnabled = false, localFolders = [] } = (await browser.storage.local.get(["localEnabled", "localFolders"])) as { localEnabled?: boolean; localFolders?: string[] };
-    return { enabled: !!localEnabled, folders: localEnabled ? localFolders : [] };
+    const { localEnabled = false, localFolders = [], uploadsEnabled = false } = (await browser.storage.local.get(["localEnabled", "localFolders", "uploadsEnabled"])) as { localEnabled?: boolean; localFolders?: string[]; uploadsEnabled?: boolean };
+    return { enabled: !!localEnabled, folders: localEnabled ? localFolders : [], uploads: !!localEnabled && !!uploadsEnabled };
   },
 };
 
@@ -490,6 +548,9 @@ function summarize(cmd: string, args: CmdArgs, result: unknown): string {
   return s.slice(0, 200);
 }
 
+// Only commands that act on the page keep the dialog-answering window open; reads don't.
+const ACTING_CMDS: ReadonlySet<string> = new Set([...INPUT_CMDS, "navigate", "tab_open"]);
+
 const NO_TAB_CMDS: ReadonlySet<string> = new Set(["tabs_list", "tab_host", "local_config", "tab_open", "tab_close"]);
 
 async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): Promise<void> {
@@ -503,16 +564,18 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
     t = await resolveTab(args.tabId).catch(() => null);
     url = (t && t.url) || "";
   } catch { /* ignore */ }
-  if (t?.id !== undefined && !NO_TAB_CMDS.has(cmd)) markActive(t.id);
+  if (t?.id !== undefined && ACTING_CMDS.has(cmd) && !NO_TAB_CMDS.has(cmd)) markActive(t.id);
+  const priv = !!t?.incognito;
+  if (priv) url = "private window";
   try {
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
     const result = withDialogs(t?.id ?? (args.tabId as number | undefined), await fn(args));
-    if (cmd !== "local_config" && cmd !== "tab_host") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
+    if (cmd !== "local_config" && cmd !== "tab_host") audit({ time: new Date().toISOString(), cmd, url, summary: priv ? "private window" : summarize(cmd, args, result) });
     reply({ ok: true, result });
   } catch (e) {
     const error = (e as Error)?.message || String(e);
-    audit({ time: new Date().toISOString(), cmd, url, summary: `ERROR: ${error}`.slice(0, 200) });
+    audit({ time: new Date().toISOString(), cmd, url, summary: priv ? "private window" : `ERROR: ${error}`.slice(0, 200) });
     reply({ ok: false, error });
   }
 }
@@ -524,7 +587,7 @@ const isKind = (v: unknown): v is DialogKind => v === "alert" || v === "confirm"
 browser.runtime.onMessage.addListener((msg: HookMessage | undefined, sender: browser.runtime.MessageSender) => {
   if (!msg) return undefined;
   const tabId = sender.tab?.id;
-  if (msg.type === "dialogs_query") return Promise.resolve(tabId === undefined || !enabled ? { until: 0, mode: dialogMode } : dialogState(tabId));
+  if (msg.type === "dialogs_query") return Promise.resolve(tabId === undefined || !enabled ? { until: 0, mode: dialogMode } : { ...dialogState(tabId), private: !!sender.tab?.incognito });
   if (msg.type === "dialog") {
     if (tabId !== undefined && isKind(msg.kind) && typeof msg.message === "string" && typeof msg.label === "string") {
       queueDialog(tabId, { kind: msg.kind, message: msg.message.slice(0, MESSAGE_MAX), label: msg.label.slice(0, 120) });

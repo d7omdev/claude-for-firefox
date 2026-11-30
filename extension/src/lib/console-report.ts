@@ -17,6 +17,9 @@ export const clock = (t: number, ms = false): string => {
 };
 
 // Clipped through a copy so the slice doesn't keep a huge parent string alive.
+// Continuation lines are indented so page text can't pass for a line the add-on wrote.
+export const indentLines = (s: string): string => s.replace(/\r\n|[\r\n\u2028\u2029]/g, "\n    ");
+
 export const clip = (s: string, n = ENTRY_MAX_CHARS): string => (s.length > n ? ` ${s.slice(0, n - 1)}…`.slice(1) : s);
 
 const RANK: Record<ConsoleLevel, number> = { debug: 0, log: 0, info: 0, warn: 1, error: 2, exception: 2 };
@@ -34,5 +37,5 @@ export function formatReport(entries: readonly ConsoleEntry[], info: ReportInfo,
   const head = `Console for ${info.url} (captured since ${clock(info.since)}${dropped}${note}):`;
   const picked = selectEntries(entries, query);
   if (!picked.length) return `${head}\nNo matching console messages.`;
-  return [head, ...picked.map((e) => `[${clock(e.t, true)}] ${e.level === "exception" ? "ERROR" : e.level.toUpperCase()} ${e.text}`)].join("\n");
+  return [head, ...picked.map((e) => `[${clock(e.t, true)}] ${e.level === "exception" ? "ERROR" : e.level.toUpperCase()} ${indentLines(e.text)}`)].join("\n");
 }

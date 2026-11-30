@@ -12,6 +12,10 @@ Unofficial. Not affiliated with Anthropic or Mozilla.
 
 The add-on's setup page walks through the same steps and shows live status.
 
+## Private windows
+
+If you allow the add-on in private windows, Claude can act there, but nothing about them is kept: the activity list in the toolbar popup shows "private window" instead of the address and what was done, the network log records no requests, and console capture is off.
+
 ## Repository
 
 | Folder | What |

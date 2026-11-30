@@ -38,11 +38,16 @@
       <span class="switch"><input type="checkbox" id="localEnabled"><span></span></span>
       Let Claude open files from my folders
     </label>
-    <p>Claude can open pages from the folders you list, such as a site you built. Only you can change this list.</p>
+    <p>Claude can open pages from the folders you list, such as a site you built. Only you can change this list. Uploading files from these folders to websites is a separate choice below.</p>
     <div id="foldersBox">
       <textarea id="localFolders" rows="4" spellcheck="false" placeholder="/home/you/my-site" aria-label="Approved folders, one full path per line"></textarea>
       <div class="row"><button class="btn primary" id="saveLocal" type="button">Save folders</button><span class="msg" id="localmsg" role="status"></span></div>
       <p>Only add folders you trust.</p>
+      <label class="toggle">
+        <span class="switch"><input type="checkbox" id="uploadsEnabled"><span></span></span>
+        Allow Claude to upload files from these folders
+      </label>
+      <p>Off by default. When on, Claude can attach files from the folders above to forms on websites you have open, such as a résumé or an image. Claude is told to ask you first, but only turn this on if you are comfortable with it.</p>
     </div>
   </section>
 
@@ -50,8 +55,8 @@
     <h2 id="dialogs-title">Pop-up dialogs</h2>
     <p>Pages sometimes ask a question in a small box, such as "Delete this item?". While Claude is working in a tab, Claude for Firefox can answer for it, so Claude doesn't get stuck. Claude is told what was answered, and you see a short note on the page. In tabs Claude hasn't used for two minutes, you always get the box.</p>
     <div class="choices" role="radiogroup" aria-labelledby="dialogs-title">
-      <label class="choice"><input type="radio" name="dialogMode" value="accept"><span>Answer OK<small>Confirms and continues.</small></span></label>
-      <label class="choice"><input type="radio" name="dialogMode" value="dismiss"><span>Answer Cancel<small>Says no and stays put.</small></span></label>
+      <label class="choice"><input type="radio" name="dialogMode" value="dismiss"><span>Answer Cancel (recommended)<small>Says no and stays put. Messages with only an OK button are just closed.</small></span></label>
+      <label class="choice"><input type="radio" name="dialogMode" value="accept"><span>Answer OK<small>Confirms and continues, so "Delete this item?" is answered yes.</small></span></label>
       <label class="choice"><input type="radio" name="dialogMode" value="off"><span>Show them to me<small>Claude waits until you answer.</small></span></label>
     </div>
   </section>

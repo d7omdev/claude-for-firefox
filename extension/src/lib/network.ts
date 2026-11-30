@@ -1,5 +1,5 @@
 import { createRing, type Ring } from "./ring";
-import { clock } from "./console-report";
+import { clock, indentLines } from "./console-report";
 import { redactUrl } from "./redact-url";
 
 export const NETWORK_CAP = 500;
@@ -20,6 +20,7 @@ export interface NetEvent {
   error?: string;
   fromCache?: boolean;
   redirectUrl?: string;
+  incognito?: boolean;
 }
 
 interface Entry {
@@ -65,7 +66,7 @@ function select(entries: readonly Entry[], q: NetworkQuery): Entry[] {
 function line(e: Entry): string {
   const outcome = e.error !== undefined ? `failed ${e.error}` : e.done ? String(e.status ?? "?") : "pending";
   const time = e.ms !== undefined ? ` ${Math.max(0, Math.round(e.ms))}ms` : "";
-  return `${clock(e.t0, true)} ${e.method} ${outcome} ${shown(e.type)}${time}${e.fromCache ? " (cache)" : ""} ${e.url}${e.redirect ? ` → ${e.redirect}` : ""}`;
+  return indentLines(`${clock(e.t0, true)} ${e.method} ${outcome} ${shown(e.type)}${time}${e.fromCache ? " (cache)" : ""} ${e.url}${e.redirect ? ` → ${e.redirect}` : ""}`);
 }
 
 // One ring per tab, reset when the tab loads a new document. Entries are updated in place as their request finishes.
@@ -81,7 +82,7 @@ export function createNetworkLog(cap = NETWORK_CAP) {
 
   return {
     before(d: NetEvent): void {
-      if (d.tabId < 0) return;
+      if (d.tabId < 0 || d.incognito) return;
       let tab = tabs.get(d.tabId);
       if (!tab) { tab = { ring: createRing<Entry>(cap), since: d.timeStamp }; tabs.set(d.tabId, tab); }
       // A redirect hop reuses the request id, so it must not wipe the hops before it.
