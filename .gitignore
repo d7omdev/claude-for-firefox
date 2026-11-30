@@ -1,4 +1,6 @@
 dist/
+dist-test/
 node_modules/
+extension/build/
 *.xpi
 .web-extension-id
