@@ -250,14 +250,16 @@
       position: "fixed", left: "50%", bottom: "0", transform: "translateX(-50%)", display: "none", "align-items": "center", gap: "10px",
       padding: "8px 8px 8px 12px", "border-radius": `${FILLET}px ${FILLET}px 0 0`, "pointer-events": "auto", "user-select": "none",
       font: "500 13px/1 system-ui,sans-serif", "white-space": "nowrap", "box-sizing": "border-box", "max-width": "calc(100vw - 24px)",
+      // The spring easing overshoots; without a floor the shape would dip below the logo and cut it.
+      "min-width": `${LOGO_W}px`,
     });
     // Concave flares where the bar meets the window edge, so it reads as part of the frame rather than a box on top.
     const fillet = { position: "absolute", bottom: "0", width: `${FILLET}px`, height: `${FILLET}px`, "pointer-events": "none" };
     barFillL = make(bar, "span", { ...fillet, left: `-${FILLET}px` });
     barFillR = make(bar, "span", { ...fillet, right: `-${FILLET}px` });
-    // The bar's width morphs; this row clips its contents meanwhile so text never spills past the shape.
+    // The logo sits outside the clipped row so a morph can never cut it; the row clips the words and buttons.
+    barDot = make(bar, "span", { width: "16px", height: "16px", display: "flex", flex: "none" });
     barBody = make(bar, "div", { display: "flex", "align-items": "center", gap: "10px", flex: "1", "min-width": "0", overflow: "hidden" });
-    barDot = make(barBody, "span", { width: "16px", height: "16px", display: "flex", flex: "none" });
     svgIcon(barDot, [16, 16], "0 0 24 24", { d: CLAUDE_MARK, fill: ORANGE });
     barLabel = make(barBody, "span", {});
     barButton = make(barBody, "button", {
@@ -334,6 +336,7 @@
     css(barFillL, { background: `radial-gradient(circle at 0 0, transparent ${FILLET}px, ${bg} ${FILLET + 0.5}px)` });
     css(barFillR, { background: `radial-gradient(circle at 100% 0, transparent ${FILLET}px, ${bg} ${FILLET + 0.5}px)` });
     for (const part of [barLabel, barButton, barMin]) css(part, { display: collapsed ? "none" : part === barLabel ? "inline" : "flex" });
+    css(barBody, { display: collapsed ? "none" : "flex" });
     el.title = collapsed ? "Claude for Firefox: click to open" : "";
     barDot.querySelector("path")?.setAttribute("fill", mode === "stopped" ? "#d03b30" : ORANGE);
     barLabel.textContent = mode === "stopped" ? "Stopped" : mode === "ask" ? "Claude wants to use this tab" : "Claude is using this tab";
