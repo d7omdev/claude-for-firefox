@@ -1,43 +1,111 @@
+<div align="center">
+
+<img src="extension/static/icons/icon-128.png" width="88" alt="Claude for Firefox icon">
+
 # Claude for Firefox
 
-Let Claude use your own Firefox (or Zen, LibreWolf, Floorp, Waterfox): open tabs, read pages, click, type, fill forms and take screenshots, with your existing sign-ins. A visible cursor and a soft orange glow show when Claude is acting.
+**Let Claude use your own Firefox.** Open tabs, read pages, click, type, fill forms, drag, upload files and take screenshots, in the browser you already use, with your existing sign-ins. You always see what Claude is doing, and you can stop it with one click.
 
-Unofficial. Not affiliated with Anthropic or Mozilla.
+Works with Firefox, Zen, LibreWolf, Floorp and Waterfox, and with Claude Code or any MCP client.
+
+<sub>Unofficial project. Not affiliated with Anthropic or Mozilla.</sub>
+
+</div>
+
+![Claude searching Wikipedia in Firefox: an arrow cursor with a "Claude" tag, a soft orange glow around the page, and the "Claude is using this tab · Stop" bar at the bottom](docs/images/hero.png)
+
+## Why
+
+- **Your real browser.** No separate profile, no headless Chrome. Claude works in the Firefox you're signed in to, with your extensions and cookies.
+- **You can see it.** A cursor with a Claude tag glides like a person's to every click and drag, a soft glow marks the tab Claude is working in, and a bar at the bottom says so.
+- **You stay in charge.** Claude can read any tab, but asks before acting in one you opened. One click on **Stop** freezes it everywhere.
+- **Nothing leaves your computer** except what Claude reads, which goes to your own Claude app. There's no server, no account and no tracking.
 
 ## Install
 
-1. Install the **Claude for Firefox** add-on.
-2. Run `npx claude-for-firefox install` in a terminal (needs [Node.js](https://nodejs.org) 18+).
-3. Restart Claude Code. The add-on's toolbar icon turns green **ON**.
+1. **Install the add-on** from [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/claude-for-firefox/).
+2. **Install the helper** (needs [Node.js](https://nodejs.org) 18 or newer):
+   ```
+   npx claude-for-firefox install
+   ```
+   This registers the helper with Firefox (and Zen, LibreWolf, Floorp and Waterfox, if you have them) and adds it to Claude Code. There are no codes to copy and no ports to open.
+3. **Restart Claude Code.** The add-on's toolbar icon turns green **ON**. Then ask something like *"Open Wikipedia in Firefox and summarise today's featured article."*
 
-The add-on's setup page walks through the same steps and shows live status.
+The setup page opens by itself after you install the add-on. It shows live whether things are connected, and has a message you can paste into Claude Code so Claude runs the install for you.
 
-## Stop
+<p align="center"><img src="docs/images/setup.png" width="640" alt="Setup page: Waiting for Claude, with the install command and a Copy button"></p>
 
-While Claude is acting on a tab, a small bar at the bottom of the page says "Claude is using this tab" with a **Stop** button. Pressing it pauses Claude everywhere: the toolbar badge turns red **STOP**, every request except `tabs_list` and `connection_status` is refused straight away (a running call or batch ends with a message telling Claude to ask you how to continue), and the bar and the toolbar popup offer **Resume**. Only a real click counts; Claude's own clicks can't press it, and it can't click on the bar. Stop is not saved: restarting Firefox clears it, and it's separate from switching the add-on off.
+**Using Claude Desktop or another MCP app?** The install command prints the exact settings to paste into that app's MCP config.
 
-## Permission per tab
+**Uninstall:** `npx claude-for-firefox uninstall`, then remove the add-on from `about:addons`.
 
-Claude can always read your tabs (list, screenshot, page text, console, network). To act in one (click, type, key, form fields, scroll, hover, drag, file upload, navigate, close) it needs your OK, unless Claude opened that tab itself or it was opened from one of Claude's tabs. On the first action in another tab a bar appears there: "Claude wants to use this tab" with **Allow** and **Don't allow**. If the tab isn't the one you're looking at, the toolbar badge shows **ASK** and the toolbar popup lists the question too. Claude waits up to 60 s; "Don't allow" or no answer refuses the command and tells Claude to ask you or use `tab_open`. Stop cancels open questions.
+## You stay in control
 
-An approval lasts while the tab stays on the same site (scheme, host and port, `www.` ignored) and ends when the tab closes. A site change the page makes itself ends it. Claude's own navigation in a tab it may use is followed, redirects included, and then the new site is the approved one. The toolbar popup lists "Tabs Claude may use" with a **Revoke** button for each. Advanced settings has the switch "Ask before Claude acts in my tabs" (on by default); off restores the behaviour before 1.8. `connection_status` reports `ask_before_acting`. Approvals are kept in memory only, so reloading the add-on or restarting Firefox clears them.
+### The bar
 
-## Private windows
+While Claude works in a tab, a bar rises out of the bottom edge: **"Claude is using this tab"** with a **Stop** button. Minimise it to just the Claude logo whenever you like.
 
-If you allow the add-on in private windows, Claude can act there, but nothing about them is kept: the activity list in the toolbar popup shows "private window" instead of the address and what was done, the network log records no requests, and console capture is off.
+<p align="center"><img src="docs/images/bar-morph.gif" width="520" alt="The bar morphing out of the bottom edge, minimising to the Claude logo, opening again and sinking away"></p>
+
+### Stop
+
+Press **Stop** and Claude is frozen in every tab immediately. That includes an action already halfway through. Claude is told you stopped it and to ask you how to continue. The toolbar icon shows a red **STOP** badge until you press **Resume**. Only a real click counts: Claude can't press Stop or Resume itself.
+
+### Permission per tab
+
+Claude can always **read** your tabs. To **act** in a tab you opened, it needs your OK first: the bar asks **"Claude wants to use this tab"** with **Allow** and **Don't allow**. Tabs Claude opens itself need no question. A permission lasts while the tab stays on the same site, and the toolbar popup lists every tab Claude may use, each with **Revoke**.
+
+<p align="center"><img src="docs/images/popup.png" width="300" alt="Toolbar popup: Connected, the tabs Claude may use with Revoke, Setup & help, and recent actions"></p>
+
+### Built-in limits
+
+- Claude can't type into password, payment or one-time-code fields. You fill those in.
+- It can only open web addresses, never links that launch apps or open local files.
+- If a page jumps to another site in the middle of an action, the action is stopped.
+- Pop-up questions ("Delete this item?") are answered **Cancel** by default, and only for two minutes after Claude acts. You can change this, or have them shown to you.
+- Secrets that look like tokens and passwords are blanked out in console and network logs. This is best effort.
+- If you allow the add-on in private windows, nothing about them is logged.
+
+## What Claude can do
+
+| | Tools |
+|---|---|
+| **Tabs** | `tabs_list`, `tab_open`, `tab_select`, `tab_close`, `navigate`, `resize_window` |
+| **Read** | `screenshot`, `zoom` (sharp close-up of a region), `read_page`, `get_page_text`, `find` |
+| **Act** | `click`, `type`, `key`, `scroll`, `hover`, `drag`, `form_input`, `file_upload` |
+| **Debug** | `read_console_messages`, `read_network_requests` |
+| **Local files** | `open_local`: open a page from a folder you approved, such as a site you built |
+| **Speed** | `batch`: up to 20 of the above in one go, checked before any of them runs |
+| **Status** | `connection_status`, `wait` |
+
+Clicks and typing are simulated inside the page, so CSS-only hover menus don't open, and a few sites ignore simulated input.
+
+## Settings
+
+Most people never need these. Approved folders are a list you add to and remove from. File uploads are a separate switch, off by default.
+
+<p align="center"><img src="docs/images/options.png" width="560" alt="Advanced settings: local folders list with Add folder, uploads switch, permission per tab, and pop-up dialog choices"></p>
+
+## How it works
+
+```
+Claude Code ── MCP (stdio) ──▶ helper ── private local socket ──▶ helper ── native messaging ──▶ add-on
+              (started by Claude)                          (started by Firefox)
+```
+
+- The **add-on** does the work in the page: the cursor, the bar, clicks and screenshots.
+- The **helper** is the `claude-for-firefox` npm package. It has no dependencies and runs twice: once started by Claude as an MCP server, and once started by Firefox through native messaging.
+- The two copies of the helper talk over a socket that only your user account can open, and they also check a private key. Firefox only lets this add-on start the helper.
+- Installing again restarts the helper by itself, with no browser restart needed.
 
 ## Repository
 
 | Folder | What |
 |---|---|
-| `extension/` | The Firefox add-on (Manifest V2): TypeScript in `src/`, manifest, pages and icons in `static/` |
-| `connector/` | The `claude-for-firefox` npm package: MCP server, native messaging host, installer (TypeScript in `src/`) |
+| `extension/` | The add-on (Manifest V2). TypeScript in `src/`, pages, styles and icons in `static/`. |
+| `connector/` | The `claude-for-firefox` npm package: MCP server, native messaging host, installer. TypeScript in `src/`. |
 
-```
-Claude Code ── MCP (stdio) ──▶ connector ── local socket ──▶ native host ── native messaging ──▶ add-on
-```
-
-## Develop
+## Build from source
 
 Needs [Bun](https://bun.sh) and Node.js 18+.
 
@@ -46,18 +114,14 @@ bun install
 bun run check      # typecheck, build, tests, web-ext lint
 ```
 
-Then load `extension/build/manifest.json` from `about:debugging` (This Firefox, Load Temporary Add-on). `bun run dev` in `extension/` rebuilds the add-on when a file changes.
+- Load `extension/build/manifest.json` from `about:debugging` → This Firefox → Load Temporary Add-on. `bun run dev` in `extension/` rebuilds it when a file changes.
+- Install your local helper with `node connector/dist/index.js install`.
+- The add-on in `extension/build/` is bundled one file per entry with `bun build`, not minified. To package it for upload, run `bunx web-ext build --source-dir extension/build` from `extension/`.
 
-## Building the add-on from source
+### Known limits
 
-The add-on in `extension/build/` is generated from `extension/src/` (TypeScript) and `extension/static/`. The scripts are bundled one file per entry with `bun build`, not minified.
-
-```
-bun install
-bun run build      # output: extension/build
-```
-
-To make the package for upload, run `bunx web-ext build --source-dir extension/build` from `extension/`.
+- Snap and Flatpak builds of Firefox look for native messaging in a different place, and aren't supported yet.
+- Windows and macOS support is written, but so far it's only been tested on Linux.
 
 ## License
 
