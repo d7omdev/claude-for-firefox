@@ -7,6 +7,7 @@
   const IDLE_MS = 6000;
   const BAR_PRESS_GAP_MS = 1000;
   const FILLET = 14;
+  const EASE_OUT = "cubic-bezier(.22,1,.36,1)";
   const ASK_ARM_MS = 600;
   const MAX_MOVE_MS = 1100;
   const ORANGE = "#D97757";
@@ -29,6 +30,8 @@
   let barFillL!: HTMLElement;
   let barFillR!: HTMLElement;
   let collapsed = false;
+  let barShown = false;
+  let barWasCollapsed = false;
   let barTimer: ReturnType<typeof setTimeout> | undefined;
   let cursor!: HTMLElement;
   let arrow!: HTMLElement;
@@ -306,12 +309,14 @@
     const mode = stopped ? "stopped" : asking ? "ask" : wallNow() < until ? "active" : null;
     if (!mode && !bar) return;
     const el = mountBar();
-    if (!mode) { css(el, { display: "none" }); return; }
+    if (!mode) { slideBar(el, false); return; }
     const night = dark.matches;
     const bg = night ? "#1f1d1b" : "#fffaf5";
+    const resized = barShown && collapsed !== barWasCollapsed;
+    barWasCollapsed = collapsed;
     css(el, {
       display: "flex", background: bg, color: night ? "#f3efe9" : "#2a2118",
-      "box-shadow": `inset 0 1.5px 0 ${ORANGE}, ${night ? "0 -6px 20px rgba(0,0,0,.5)" : "0 -6px 20px rgba(60,35,20,.16)"}`,
+      "box-shadow": night ? "0 -6px 20px rgba(0,0,0,.5)" : "0 -6px 20px rgba(60,35,20,.16)",
       padding: collapsed ? "7px 12px" : "8px 8px 8px 12px", cursor: collapsed ? "pointer" : "default",
       visibility: performance.now() < hiddenUntil ? "hidden" : "visible",
     });
@@ -325,7 +330,25 @@
     barDeny.textContent = "Don't allow";
     css(barDeny, { display: mode === "ask" && !collapsed ? "inline-block" : "none" });
     css(barButton, { background: mode === "stopped" ? (night ? "#4a423b" : "#2a2118") : ORANGE });
+    if (!barShown) slideBar(el, true);
+    else if (resized && !reduced) play(el, [{ opacity: 0.4, transform: "translateX(-50%) scale(.92)" }, { opacity: 1, transform: "translateX(-50%) scale(1)" }], { duration: 180, easing: EASE_OUT });
     if (mode === "active") barTimer = setTimeout(renderBar, Math.max(50, until - wallNow()) + 20);
+  }
+
+  // Rises out of the bottom edge and sinks back into it.
+  function slideBar(el: HTMLElement, show: boolean): void {
+    if (show === barShown) return;
+    barShown = show;
+    const down = { transform: "translateX(-50%) translateY(110%)" };
+    const up = { transform: "translateX(-50%) translateY(0)" };
+    if (show) {
+      css(el, { display: "flex" });
+      if (!reduced) play(el, [down, up], { duration: 260, easing: EASE_OUT });
+      return;
+    }
+    const anim = reduced ? null : play(el, [up, down], { duration: 200, easing: "cubic-bezier(.4,0,1,1)" });
+    const hide = (): void => { if (!barShown) css(el, { display: "none" }); };
+    if (anim) anim.onfinish = hide; else hide();
   }
 
   dark.addEventListener("change", renderBar);
