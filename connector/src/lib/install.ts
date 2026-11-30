@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import net from "node:net";
 import { spawnSync } from "node:child_process";
 import { VERSION, HOST_NAME, EXTENSION_ID } from "./config";
-import { appDir, manifestTargets, checkAppDir, tokenFile } from "./paths";
+import { appDir, manifestTargets, checkAppDir, tokenFile, readToken, endpoint } from "./paths";
 
 const WIN = process.platform === "win32";
 const REG_KEY = `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}`;
@@ -50,6 +51,24 @@ function writeToken(dir: string): void {
   if (!WIN) fs.chmodSync(file, 0o600);
 }
 
+// A helper that is still running holds the old code and the old token. Ask it to exit; Firefox then starts the new
+// one by itself. Resolves when the helper has gone, or after a second; nothing running is not an error.
+function stopRunningHost(dir: string): Promise<void> {
+  return new Promise((resolve) => {
+    const token = readToken(dir);
+    let target: string;
+    try { target = endpoint(dir); } catch { return resolve(); }
+    if (!token) return resolve();
+    const s = net.connect(target);
+    const done = () => { clearTimeout(timer); s.destroy(); resolve(); };
+    const timer = setTimeout(done, 1000);
+    s.once("connect", () => s.write(`${JSON.stringify({ type: "shutdown", token })}\n`));
+    s.on("error", done);
+    s.on("close", done);
+    s.resume();
+  });
+}
+
 const reg = (): string => path.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
 
 function writeManifests(dir: string, launcher: string): { name: string; file: string }[] {
@@ -86,7 +105,7 @@ function registerWithClaude(dir: string, entry: string): void {
 
 export interface InstallOptions { claude?: boolean }
 
-export function install({ claude: withClaude = true }: InstallOptions = {}): void {
+export async function install({ claude: withClaude = true }: InstallOptions = {}): Promise<void> {
   const dir = appDir();
   checkAppDir(dir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -96,6 +115,7 @@ export function install({ claude: withClaude = true }: InstallOptions = {}): voi
   writeToken(dir);
   const launcher = writeLauncher(dir, entry);
   const manifests = writeManifests(dir, launcher);
+  await stopRunningHost(dir);
   out(`Claude for Firefox helper ${VERSION} installed.\n\n  Helper:  ${launcher}\n${manifests.map((m) => `  ${m.name}: ${m.file}`).join("\n")}\n\nSet up for: ${manifests.map((m) => m.name).join(", ")}\n`);
   if (withClaude) registerWithClaude(dir, entry);
   out(summary(entry, withClaude));
@@ -105,7 +125,7 @@ function summary(entry: string, withClaude: boolean): string {
   const json = JSON.stringify({ mcpServers: { firefox: { command: process.execPath, args: [entry] } } }, null, 2);
   return [
     "All done. What's left:",
-    "  1. If the Claude for Firefox add-on is open, reload it (Firefox restart isn't needed).",
+    "  1. If Firefox is open, it reconnects by itself in a few seconds.",
     "  2. Restart Claude Code (or Claude Desktop) so it picks up the new tools.",
     withClaude && !WIN ? "" : `\nTo add it to Claude Code later:\n  ${addCommand(entry)}`,
     "\nFor Claude Desktop or any other MCP app, add this to its MCP settings:\n",

@@ -211,3 +211,42 @@ test("a losing host leaves the winner's socket alone", async (t) => {
   assert.strictEqual(await new Promise((r) => loser.once("exit", r)), 1);
   assert.ok(fs.existsSync(socketPath(home)));
 });
+
+test("shutdown with a wrong token is refused", async (t) => {
+  const { env, home } = sandbox(t);
+  const { host } = fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  let exited = false;
+  host.once("exit", () => { exited = true; });
+  const r = await rawClient(home, [{ type: "shutdown", token: "nope" }]);
+  assert.match(r, /Not authorised/);
+  await new Promise((res) => setTimeout(res, 200));
+  assert.ok(!exited, "host keeps running");
+});
+
+test("shutdown with the token now on disk stops the host", async (t) => {
+  const { env, home } = sandbox(t);
+  const { host } = fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const exited = new Promise((r) => host.once("exit", r));
+  const fresh = "cd".repeat(32);
+  fs.writeFileSync(path.join(home, "bridge-token"), fresh);
+  await rawClient(home, [{ type: "shutdown", token: fresh }]);
+  assert.strictEqual(await exited, 0);
+  if (posix) assert.ok(!fs.existsSync(socketPath(home)));
+});
+
+test("install restarts a running host", async (t) => {
+  const { env, home } = sandbox(t);
+  const { host } = fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const exited = new Promise((r) => host.once("exit", r));
+  const moz = fs.mkdtempSync(path.join(os.tmpdir(), "cff-moz-"));
+  t.after(() => fs.rmSync(moz, { recursive: true, force: true }));
+  const install = spawn(process.execPath, [INDEX, "install", "--no-claude"], { env: { ...env, CLAUDE_FOR_FIREFOX_MOZ_DIR: moz }, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  install.stdout.on("data", (d) => (out += d));
+  assert.strictEqual(await new Promise((r) => install.once("exit", r)), 0);
+  assert.strictEqual(await exited, 0);
+  assert.match(out, /reconnects by itself/);
+});

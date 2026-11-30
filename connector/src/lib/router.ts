@@ -21,7 +21,13 @@ interface ClientMessage { id?: unknown; cmd?: unknown; args?: Record<string, unk
 // Sits in the native host: MCP servers (one per Claude session) talk to it over a local socket in
 // newline-delimited JSON; their requests are renumbered, sent to the add-on, and answers routed back.
 // Clients must open with {"type":"hello","token":...} matching `token`; with no token configured every client is refused.
-export function createRouter(sendToAddon: (msg: unknown) => void, token: string | null = null) {
+export interface RouterOptions {
+  // Token currently on disk; the installer writes a new one before asking the old host to stop.
+  currentToken?: () => string | null;
+  onShutdown?: () => void;
+}
+
+export function createRouter(sendToAddon: (msg: unknown) => void, token: string | null = null, { currentToken = () => null, onShutdown = () => {} }: RouterOptions = {}) {
   const pending = new Map<number, PendingEntry>(); // hostId -> entry
   const clients = new Set<net.Socket>();
   const local: { handle: (() => Promise<unknown>) | null } = { handle: null };
@@ -77,6 +83,14 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
     } catch { return false; }
   }
 
+  function shutdownOk(line: string): boolean {
+    try {
+      const m = JSON.parse(line);
+      if (!m || m.type !== "shutdown" || typeof m.token !== "string") return false;
+      return [token, currentToken()].some((t) => !!t && safeEqual(m.token, t));
+    } catch { return false; }
+  }
+
   function refuse(socket: net.Socket): void {
     log("Refused an MCP connection without a valid token.");
     socket.end(`${JSON.stringify({ type: "error", error: `Not authorised. ${REINSTALL}` })}\n`, () => socket.destroy());
@@ -97,6 +111,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         if (!authed) {
+          if (shutdownOk(line)) { refused = true; log("Stopping: asked to by the installer."); socket.end(onShutdown); return; }
           if (!helloOk(line)) { refused = true; refuse(socket); return; }
           authed = true;
           continue;

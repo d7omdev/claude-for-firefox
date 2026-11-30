@@ -15,7 +15,7 @@ Everything stays on your computer. Firefox starts a small helper only for the ad
 
 3. Restart Claude (Claude Code or Claude Desktop). The add-on's toolbar badge turns green **ON**.
 
-You need [Node.js](https://nodejs.org) 18 or newer. If the add-on page is already open, reload it after installing.
+You need [Node.js](https://nodejs.org) 18 or newer. If Firefox is already open, the add-on reconnects to the new helper by itself within a few seconds.
 
 The install command copies the helper into your user folder (so it keeps working after npx's cache is cleaned), tells Firefox about it, and adds a `firefox` server to Claude Code. Run it again any time to update; it is safe to repeat. Use `--no-claude` to skip the Claude Code step.
 

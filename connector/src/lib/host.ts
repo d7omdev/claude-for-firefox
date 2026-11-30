@@ -33,7 +33,7 @@ async function listen(server: net.Server, dir: string): Promise<{ target: string
 export function runHost(): void {
   const token = readToken(appDir());
   if (!token) log("No bridge token found; refusing MCP connections until the install command is run again.");
-  const router = createRouter((msg) => process.stdout.write(encode(msg)), token);
+  const router = createRouter((msg) => process.stdout.write(encode(msg)), token, { currentToken: () => readToken(appDir()), onShutdown: () => shutdown() });
   const local = createLocal((cmd, args) => router.ask(cmd, args));
   router.local.handle = local.info;
   const server = net.createServer((socket) => router.attach(socket));

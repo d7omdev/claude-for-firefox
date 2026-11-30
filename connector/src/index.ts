@@ -22,7 +22,7 @@ function startMcp(): void {
   process.on("SIGINT", () => process.exit(0));
 }
 
-function main(argv: string[]): void {
+function main(argv: string[]): void | Promise<void> {
   const [cmd = "mcp", ...rest] = argv;
   const opts = { claude: !rest.includes("--no-claude") };
   switch (cmd) {
