@@ -27,7 +27,6 @@ function status() {
     connected,
     port: settings.port,
     hasToken: !!settings.token,
-    configSource,
     lastError,
   };
 }
@@ -111,7 +110,7 @@ function connect() {
         const token = settings.token;
         expectedProof = await hmacHex(token, `server|${msg.nonce}|${cnonce}`);
         const proof = await hmacHex(token, `client|${msg.nonce}|${cnonce}`);
-        if (ws === s) s.send(JSON.stringify({ type: "hello", v: 2, cnonce, proof, configSource, version: browser.runtime.getManifest().version }));
+        if (ws === s) s.send(JSON.stringify({ type: "hello", v: 2, cnonce, proof, version: browser.runtime.getManifest().version }));
         return;
       }
       if (msg.type === "welcome" && expectedProof && typeof msg.proof === "string" && msg.proof === expectedProof) {
@@ -141,42 +140,12 @@ function connect() {
   s.onerror = () => { /* failed connects are normal while Claude is closed */ };
 }
 
-let configSource = "none";
-
-// Temporary add-ons (AutoConfig install) lose storage.local at every Firefox shutdown.
-// When storage has no token, seed it from extension/local-config.json if that file exists.
-async function seedFromLocalConfig() {
-  try {
-    const res = await fetch(browser.runtime.getURL("local-config.json"));
-    if (!res.ok) return false;
-    const cfg = await res.json();
-    if (!cfg || typeof cfg.token !== "string" || !cfg.token) return false;
-    await browser.storage.local.set({
-      token: cfg.token,
-      port: parseInt(cfg.port, 10) || DEFAULTS.port,
-      enabled: cfg.enabled !== undefined ? !!cfg.enabled : DEFAULTS.enabled,
-    });
-    return true;
-  } catch (e) {
-    return false; // no file (e.g. the signed build): normal
-  }
-}
-
-function newConnectionCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
+const newConnectionCode = () => randomHex(32);
 
 async function loadSettings() {
   let st = await browser.storage.local.get(["token", "port", "enabled"]);
-  if (st.token) configSource = ["local-config.json", "generated"].includes(configSource) ? configSource : "storage";
-  else if (await seedFromLocalConfig()) {
-    configSource = "local-config.json";
-    st = await browser.storage.local.get(["token", "port", "enabled"]);
-  } else {
-    // First run: create the connection code the user copies into Claude's extension settings.
+  if (!st.token) {
     await browser.storage.local.set({ token: newConnectionCode() });
-    configSource = "generated";
     st = await browser.storage.local.get(["token", "port", "enabled"]);
   }
   settings = {
@@ -262,7 +231,9 @@ async function pageTab(tabId) {
 async function ensureContent(tab) {
   const [loaded] = await browser.tabs.executeScript(tab.id, { code: "!!window.__claudeBridgeLoaded", runAt: "document_start" })
     .catch((e) => { throw new Error(`Cannot access this page (${tab.url}): ${e.message}`); });
-  if (!loaded) await browser.tabs.executeScript(tab.id, { file: "content.js", runAt: "document_idle" });
+  if (loaded) return;
+  await browser.tabs.executeScript(tab.id, { file: "overlay.js", runAt: "document_idle" });
+  await browser.tabs.executeScript(tab.id, { file: "content.js", runAt: "document_idle" });
 }
 
 async function content(tabId, cmd, args) {
@@ -391,15 +362,14 @@ browser.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "status") return Promise.resolve(status());
   if (msg && msg.type === "new-code") {
     const token = newConnectionCode();
-    configSource = "generated";
     return browser.storage.local.set({ token }).then(() => ({ token }));
   }
   return undefined;
 });
 
-// ---------------- first install: open the welcome page that copies the connection code ----------------
+// ---------------- first install: open the setup page ----------------
 browser.runtime.onInstalled.addListener(({ reason }) => {
-  if (reason === "install") browser.tabs.create({ url: browser.runtime.getURL("welcome.html") });
+  if (reason === "install") browser.tabs.create({ url: browser.runtime.getURL("setup.html") });
 });
 
 // ---------------- start ----------------

@@ -24,10 +24,10 @@ $("copy").addEventListener("click", async () => {
 });
 
 $("newcode").addEventListener("click", async () => {
-  if (!confirm("Create a new connection code? Claude stops connecting until you paste the new code into it.")) return;
+  if (!confirm("Make a new connection code? Claude will stop connecting until you give it the new code.")) return;
   const res = await browser.runtime.sendMessage({ type: "new-code" });
   $("token").value = res.token;
-  flash("codemsg", "New code created. Copy it into Claude.");
+  flash("codemsg", "New code made. Give it to Claude again (see Setup & help).");
 });
 
 $("save").addEventListener("click", async () => {

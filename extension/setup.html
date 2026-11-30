@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up Claude for Firefox</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="setup.css">
+</head>
+<body data-state="waiting">
+<main>
+  <header class="top">
+    <img src="icons/icon-128.png" width="40" height="40" alt="">
+    <span class="name">Claude for Firefox</span>
+    <a class="quiet" href="options.html">Advanced settings</a>
+  </header>
+
+  <section class="status" aria-labelledby="status-title">
+    <div class="link" aria-hidden="true">
+      <div class="node"><img src="icons/icon-96.png" width="44" height="44" alt=""></div>
+      <div class="wire"></div>
+      <div class="node claude"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 6 5-6 5"/><path d="M13 18h6"/></svg></div>
+    </div>
+    <div class="status-text" role="status" aria-live="polite">
+      <h1 id="status-title">Waiting for Claude…</h1>
+      <p id="status-sub">Follow the three steps below. This page updates by itself.</p>
+      <p id="status-err" class="err" hidden></p>
+      <button id="resume" class="btn primary" type="button" hidden>Turn Claude for Firefox on</button>
+    </div>
+  </section>
+
+  <ol class="steps">
+    <li class="step">
+      <h2>Make sure Node.js is installed</h2>
+      <p>Node.js is a free helper program that Claude uses to talk to this add-on. To check, open a terminal (Terminal on Mac, PowerShell on Windows) and type:</p>
+      <div class="snippet"><pre class="term" tabindex="0"><code>node -v</code></pre><button class="btn" type="button" data-text="node -v">Copy</button></div>
+      <p>If it shows a number like <code>v20.11.0</code> (18 or higher), you're set. If it says "not found", <a href="https://nodejs.org" target="_blank" rel="noopener noreferrer">download Node.js</a> and install it, picking the recommended version.</p>
+    </li>
+
+    <li class="step">
+      <h2>Connect Claude to this add-on</h2>
+      <p>Pick the app you use. Your private connection code is already filled in, and it's hidden on screen. The Copy button includes the real one.</p>
+      <div class="tabs" role="tablist" aria-label="Which Claude app do you use?">
+        <button class="tab" role="tab" id="tab-code" aria-selected="true" aria-controls="panel-code" type="button">Claude Code</button>
+        <button class="tab" role="tab" id="tab-other" aria-selected="false" aria-controls="panel-other" tabindex="-1" type="button">Claude Desktop and others</button>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-code" aria-labelledby="tab-code">
+        <h3>Easiest: let Claude do it</h3>
+        <p>Copy this message, paste it into Claude Code, and press Enter.</p>
+        <div class="snippet"><pre class="term" tabindex="0" data-show="prompt"></pre><button class="btn primary" type="button" data-build="prompt">Copy message</button></div>
+        <h3>Or run the command yourself</h3>
+        <p>Paste this into a terminal and press Enter.</p>
+        <div class="snippet"><pre class="term" tabindex="0" data-show="command"></pre><button class="btn" type="button" data-build="command">Copy command</button></div>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-other" aria-labelledby="tab-other" hidden>
+        <p>Add this to your app's settings file. If the file already has an <code>mcpServers</code> section, add just the <code>firefox</code> part inside it.</p>
+        <div class="snippet"><pre class="term" tabindex="0" data-show="json"></pre><button class="btn primary" type="button" data-build="json">Copy settings</button></div>
+        <h3>Where is the file?</h3>
+        <p>In Claude Desktop, open Settings, then Developer, then Edit Config. It's called <code>claude_desktop_config.json</code> (other apps usually call theirs <code>mcp.json</code>):</p>
+        <dl class="paths">
+          <dt>Mac</dt><dd><code>~/Library/Application Support/Claude/</code></dd>
+          <dt>Windows</dt><dd><code>%APPDATA%\Claude\</code></dd>
+          <dt>Linux</dt><dd><code>~/.config/Claude/</code></dd>
+        </dl>
+      </div>
+    </li>
+
+    <li class="step">
+      <h2>Restart Claude</h2>
+      <p>Close Claude completely and open it again. Then look at the top of this page: it should change to "Connected". The add-on's toolbar icon also shows a green <b>ON</b>.</p>
+    </li>
+  </ol>
+
+  <section class="try" id="try" aria-labelledby="try-title" hidden>
+    <h2 id="try-title">Try asking Claude</h2>
+    <p>You're connected. Copy one of these, paste it into Claude, and watch your browser.</p>
+    <ul class="prompts" id="prompts"></ul>
+  </section>
+
+  <section class="help" aria-labelledby="help-title">
+    <h2 id="help-title">Something not working?</h2>
+    <details>
+      <summary>The toolbar icon doesn't say ON</summary>
+      <p>"ON" means Claude is connected. A "…" means the add-on is waiting for Claude to start, so finish step 2 and restart Claude. "OFF" means you switched it off: click the icon and turn it back on.</p>
+    </details>
+    <details>
+      <summary>"node" or "npx" not found</summary>
+      <p>Node.js isn't installed yet, or the terminal was open before you installed it. Install it from <a href="https://nodejs.org" target="_blank" rel="noopener noreferrer">nodejs.org</a>, then close and reopen the terminal and Claude.</p>
+    </details>
+    <details>
+      <summary>It says the code was refused, or I changed it</summary>
+      <p>Claude and this add-on must use the same code. Make a new one here, then repeat step 2 so Claude gets the new code.</p>
+      <p><button id="newcode" class="btn" type="button">Get a new code</button> <span id="newcode-msg" class="msg" role="status"></span></p>
+    </details>
+    <details>
+      <summary>"Port in use" or another program is blocking the connection</summary>
+      <p>Something else on your computer is using the connection port (<span id="port">8765</span>). Close other copies of Claude or other tools that talk to Firefox. To use a different port, open <a href="options.html">Advanced settings</a>.</p>
+    </details>
+  </section>
+
+  <footer>Unofficial project. Not affiliated with Anthropic or Mozilla. Everything stays on your computer.</footer>
+</main>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
+<script src="setup.js"></script>
+<script src="setup-page.js"></script>
+</body>
+</html>

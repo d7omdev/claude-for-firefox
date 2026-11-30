@@ -1,33 +1,38 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 
-async function refresh() {
-  const st = await browser.runtime.sendMessage({ type: "status" }).catch(() => null);
-  const s = $("status");
-  if (!st) { s.textContent = "unknown"; s.className = "off"; return; }
+function showStatus(st) {
+  const hero = $("hero");
+  if (!st) { hero.dataset.state = "off"; $("status").textContent = "Not responding"; $("detail").textContent = ""; return; }
   $("enabled").checked = st.enabled;
-  if (!st.enabled) { s.textContent = "OFF"; s.className = "off"; }
-  else if (st.connected) { s.textContent = `Connected (port ${st.port})`; s.className = "on"; }
-  else { s.textContent = `Waiting for Claude (port ${st.port})`; s.className = "wait"; }
-  $("err").textContent = !st.hasToken ? "No token set. Open Options." : (st.lastError || "");
-  $("src").textContent = st.configSource && st.configSource !== "none" ? `Settings from: ${st.configSource}` : "";
+  if (!st.enabled) { hero.dataset.state = "off"; $("status").textContent = "Paused"; $("detail").textContent = "Switch on to let Claude in"; }
+  else if (st.connected) { hero.dataset.state = "connected"; $("status").textContent = "Connected"; $("detail").textContent = "Claude can use this Firefox"; }
+  else { hero.dataset.state = "waiting"; $("status").textContent = "Waiting for Claude…"; $("detail").textContent = "Open Setup & help to connect"; }
+  const err = !st.hasToken ? "No connection code yet. Open Setup & help." : st.lastError;
+  $("err").textContent = err || "";
+  $("err").hidden = !err;
+}
 
-  const { localEnabled = false, localFolders = [] } = await browser.storage.local.get(["localEnabled", "localFolders"]);
+function auditItem(e) {
+  const li = document.createElement("li");
+  const t = document.createElement("span"); t.className = "t"; t.textContent = `${new Date(e.time).toLocaleTimeString()} `;
+  const c = document.createElement("span"); c.className = "c"; c.textContent = `${e.cmd} `;
+  const s = document.createElement("span"); s.textContent = (e.summary || "") + (e.url ? `  @ ${e.url}` : "");
+  li.append(t, c, s);
+  return li;
+}
+
+async function refresh() {
+  showStatus(await browser.runtime.sendMessage({ type: "status" }).catch(() => null));
+
+  const { localEnabled = false, localFolders = [], audit = [] } =
+    await browser.storage.local.get(["localEnabled", "localFolders", "audit"]);
   $("localEnabled").checked = !!localEnabled;
-  $("localInfo").textContent = localFolders.length ? `${localFolders.length} folder${localFolders.length === 1 ? "" : "s"} approved` : "no folders yet (Options)";
+  $("localInfo").textContent = localFolders.length ? `${localFolders.length} approved` : "none approved yet";
 
-  const { audit = [] } = await browser.storage.local.get("audit");
   const ol = $("audit");
-  ol.textContent = "";
-  for (const e of audit.slice(-20).reverse()) {
-    const li = document.createElement("li");
-    const t = document.createElement("span"); t.className = "t"; t.textContent = new Date(e.time).toLocaleTimeString() + " ";
-    const c = document.createElement("span"); c.className = "c"; c.textContent = e.cmd + " ";
-    const sm = document.createElement("span"); sm.textContent = (e.summary || "") + (e.url ? `  @ ${e.url}` : "");
-    li.append(t, c, sm);
-    ol.append(li);
-  }
-  if (!audit.length) ol.textContent = "No actions yet.";
+  ol.replaceChildren(...audit.slice(-20).reverse().map(auditItem));
+  if (!audit.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "No actions yet."; ol.append(li); }
 }
 
 $("enabled").addEventListener("change", async (ev) => {
@@ -40,13 +45,12 @@ $("localEnabled").addEventListener("change", async (ev) => {
 });
 $("copy").addEventListener("click", async () => {
   const { token = "" } = await browser.storage.local.get("token");
-  if (!token) { $("copied").textContent = "No code yet"; return; }
-  try {
-    await navigator.clipboard.writeText(setupCommand(token));
-    $("copied").textContent = "Copied!";
-  } catch (e) {
-    $("copied").textContent = "Copy failed. Use Options.";
+  let note = "No code yet. Open Setup & help.";
+  if (token) {
+    try { await navigator.clipboard.writeText(setupCommand(token)); note = "Copied. Paste it into a terminal."; }
+    catch (e) { note = "Copy failed. Use Setup & help."; }
   }
+  $("copied").textContent = note;
   setTimeout(() => { $("copied").textContent = ""; }, 3000);
 });
 $("opts").addEventListener("click", (e) => { e.preventDefault(); browser.runtime.openOptionsPage(); window.close(); });
