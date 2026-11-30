@@ -1,6 +1,6 @@
 {
   "name": "claude-for-firefox",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "MCP server that lets Claude control Firefox through the Claude for Firefox add-on.",
   "bin": {
     "claude-for-firefox": "dist/index.js"
