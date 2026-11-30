@@ -13,6 +13,9 @@ interface ClaudeOverlay {
   flashRegion(r: { x: number; y: number; width: number; height: number }): void;
   toast(text: string): void;
   hideForScreenshot(): Promise<void> | void;
+  isStopped(): boolean;
+  /** True for the overlay's own host element, which Claude must never click, hover or drag. */
+  owns(el: Element | null): boolean;
 }
 
 interface Window {

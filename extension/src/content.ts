@@ -1,12 +1,13 @@
 /* Claude Firefox Bridge: content script, injected on demand. */
 import { originOf } from "./lib/origin";
+import { STOPPED_MESSAGE } from "./lib/stop";
 import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
 
 (() => {
   if (window.__claudeBridgeLoaded) return;
   window.__claudeBridgeLoaded = true;
   const overlay: ClaudeOverlay = window.__claudeOverlay || {
-    wake() {}, glide() {}, ripple() {}, flashRegion() {}, toast() {}, hideForScreenshot() {},
+    wake() {}, glide() {}, ripple() {}, flashRegion() {}, toast() {}, hideForScreenshot() {}, isStopped: () => false, owns: () => false,
     async drag(_from, _to, steps, hooks) { await hooks.begin(); for (let i = 1; i <= steps; i++) await hooks.step(i, 0, 0); },
   };
 
@@ -220,9 +221,16 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
     return el.dispatchEvent(ev);
   }
 
+  const NOT_THE_BAR = "That is Claude's own control bar (Stop / Resume). Only the user can use it.";
+
+  function assertRunning(): void {
+    if (overlay.isStopped()) throw new Error(STOPPED_MESSAGE);
+  }
+
   function resolveTarget({ ref, x, y }: Target): { el: HTMLElement; x: number; y: number } {
     if (ref != null) {
       const el = byRef(ref);
+      if (overlay.owns(el)) throw new Error(NOT_THE_BAR);
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const c = center(el);
       // If something overlays the element, still target the element itself.
@@ -231,6 +239,7 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
     if (x == null || y == null) throw new Error("click needs a ref or x,y.");
     const el = document.elementFromPoint(x, y) as HTMLElement | null;
     if (!el) throw new Error(`Nothing at ${x},${y} (outside viewport?).`);
+    if (overlay.owns(el)) throw new Error(NOT_THE_BAR);
     return { el, x, y };
   }
 
@@ -597,6 +606,7 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
     };
     await overlay.drag(from, to, steps, {
       begin() {
+        assertRunning();
         assertHost("drag", a._expectHost);
         hoverTo(from.el, from.x, from.y);
         mouse(from.el, "pointerdown", from.x, from.y, 0);
@@ -605,8 +615,9 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
         html5 = !!source && downOk && dragEvent(source, "dragstart", from.x, from.y, dt);
       },
       async step(_i, px, py) {
+        assertRunning();
         const t = document.elementFromPoint(px, py);
-        if (!t) return;
+        if (!t || overlay.owns(t)) return;
         move(t, px, py);
         if (html5 && source) {
           dragEvent(source, "drag", px, py, dt);
@@ -617,6 +628,7 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
         await frame();
       },
     });
+    assertRunning();
     const target = document.elementFromPoint(to.x, to.y) ?? last;
     if (html5 && source) {
       if (accepted) dragEvent(target, "drop", to.x, to.y, dt);
@@ -632,6 +644,7 @@ import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
     try {
       if (point) await overlay.glide(point.x, point.y); else overlay.wake();
     } catch { /* cosmetic only */ }
+    assertRunning();
     assertHost(cmd, args._expectHost);
     const result = fn(args);
     if (point && rippleAt) { try { overlay.ripple(point.x, point.y); } catch { /* cosmetic only */ } }
