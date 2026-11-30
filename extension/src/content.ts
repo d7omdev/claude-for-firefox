@@ -2,7 +2,10 @@
 (() => {
   if (window.__claudeBridgeLoaded) return;
   window.__claudeBridgeLoaded = true;
-  const overlay: ClaudeOverlay = window.__claudeOverlay || { wake() {}, glide() {}, ripple() {}, hideForScreenshot() {} };
+  const overlay: ClaudeOverlay = window.__claudeOverlay || {
+    wake() {}, glide() {}, ripple() {}, flashRegion() {}, hideForScreenshot() {},
+    async drag(_from, _to, steps, hooks) { await hooks.begin(); for (let i = 1; i <= steps; i++) await hooks.step(i, 0, 0); },
+  };
 
   // Refs live only inside this content script. Nothing is written to the page's DOM, so a page can neither see
   // which elements Claude picked nor plant an element that answers to a ref.
@@ -11,7 +14,9 @@
   let refCounter = 0;
 
   interface Target { ref?: string; x?: number; y?: number }
-  interface ClickArgs extends Target { button?: string; double?: boolean }
+  interface Guarded { _expectHost?: string }
+  interface ClickArgs extends Target, Guarded { button?: string; double?: boolean }
+  interface DragArgs extends Guarded { from_ref?: string; from_x?: number; from_y?: number; to_ref?: string; to_x?: number; to_y?: number; steps?: number }
 
   // ---------------- element helpers ----------------
   function refFor(el: HTMLElement): string {
@@ -199,14 +204,14 @@
     return lines.join("\n") + (hits.length > 50 ? `\n… ${hits.length - 50} more` : "");
   }
 
-  function mouse(el: Element, type: string, x: number, y: number, button: number, extra: { detail?: number } = {}): boolean {
+  function mouse(el: Element, type: string, x: number, y: number, button: number, extra: { detail?: number; buttons?: number; related?: Element | null } = {}): boolean {
     const isPointer = type.startsWith("pointer");
     const Ctor: typeof MouseEvent = isPointer && typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
-    const buttons = /down/.test(type) ? (button === 2 ? 2 : 1) : 0;
+    const buttons = extra.buttons ?? (/down/.test(type) ? (button === 2 ? 2 : 1) : 0);
     const ev = new Ctor(type, {
       bubbles: !/enter|leave/.test(type), cancelable: true, composed: true, view: window,
       clientX: x, clientY: y, screenX: x + screenX, screenY: y + screenY,
-      button, buttons, detail: extra.detail ?? 1,
+      button, buttons, detail: extra.detail ?? 1, relatedTarget: extra.related ?? null,
       ...(isPointer ? { pointerId: 1, pointerType: "mouse", isPrimary: true } : {}),
     });
     return el.dispatchEvent(ev);
@@ -226,6 +231,30 @@
     return { el, x, y };
   }
 
+  let lastHovered: WeakRef<HTMLElement> | null = null;
+
+  function hoverTo(el: HTMLElement, x: number, y: number): void {
+    const prev = lastHovered?.deref();
+    if (prev && prev !== el && prev.isConnected) {
+      for (const t of ["pointerout", "pointerleave", "mouseout", "mouseleave"]) mouse(prev, t, x, y, 0, { related: el });
+    }
+    const from = prev && prev !== el && prev.isConnected ? prev : null;
+    for (const t of ["pointerover", "pointerenter", "mouseover", "mouseenter"]) mouse(el, t, x, y, 0, { related: from });
+    for (const t of ["pointermove", "mousemove"]) mouse(el, t, x, y, 0);
+    lastHovered = new WeakRef(el);
+  }
+
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+  async function hover(t: { el: HTMLElement; x: number; y: number }): Promise<string> {
+    hoverTo(t.el, t.x, t.y);
+    await sleep(300);
+    const under = document.elementFromPoint(t.x, t.y);
+    const covered = under && under !== t.el && !t.el.contains(under) && !under.contains(t.el);
+    const note = covered ? ` (note: ${roleOf(under as HTMLElement)} "${nameOf(under as HTMLElement)}" is now at that point, for example a menu that opened)` : "";
+    return `hovered ${roleOf(t.el)} "${nameOf(t.el)}" at ${t.x},${t.y}${note}`;
+  }
+
   function click(args: ClickArgs): string {
     const { el, x, y } = resolveTarget(args);
     // Links may lead only to web pages (or run the page's own javascript: handlers). mailto:, app links such as
@@ -239,9 +268,8 @@
       }
     }
     const button = args.button === "right" ? 2 : 0;
+    hoverTo(el, x, y);
     const one = (detail: number): void => {
-      mouse(el, "pointerover", x, y, button); mouse(el, "pointerenter", x, y, button);
-      mouse(el, "mouseover", x, y, button);
       mouse(el, "pointerdown", x, y, button, { detail });
       const downOk = mouse(el, "mousedown", x, y, button, { detail });
       if (downOk && typeof el.focus === "function") {
@@ -497,10 +525,93 @@
     return center(el);
   }
 
-  async function act<A, R>(fn: (args: A) => R, args: A, point: { x: number; y: number } | null, { rippleAt = false } = {}): Promise<R> {
+  const normHost = (h: string): string => h.toLowerCase().replace(/^www\./, "");
+
+  // The background records the tab's host when the command starts. If the page moved elsewhere while the cursor
+  // glided, input would land on a site Claude never chose, so nothing is done.
+  function assertHost(cmd: string, expected: string | undefined): void {
+    if (!expected || normHost(location.hostname) === normHost(expected)) return;
+    throw new Error(`Stopped: the tab moved from ${normHost(expected)} to ${normHost(location.hostname)} during ${cmd}. Nothing was done. Take a screenshot or read_page, then retry.`);
+  }
+
+  const frame = (): Promise<void> => new Promise((resolve) => {
+    const guard = setTimeout(resolve, 60);
+    requestAnimationFrame(() => { clearTimeout(guard); resolve(); });
+  });
+
+  function dragEvent(el: Element, type: string, x: number, y: number, dt: DataTransfer): boolean {
+    return el.dispatchEvent(new DragEvent(type, {
+      bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x + screenX, screenY: y + screenY, dataTransfer: dt,
+    }));
+  }
+
+  interface End { el: HTMLElement; x: number; y: number; byRef: boolean }
+
+  function dragEnd(ref: string | undefined, x: number | undefined, y: number | undefined): End {
+    const t = resolveTarget({ ref, x, y });
+    if (t.el.tagName === "IFRAME") throw new Error("Dragging across frames isn't supported.");
+    return { ...t, byRef: ref != null };
+  }
+
+  // Scrolling the second end into view can move the first, so both are re-read before use.
+  function dragEnds(a: DragArgs): { from: End; to: End } {
+    const from = dragEnd(a.from_ref, a.from_x, a.from_y);
+    const to = dragEnd(a.to_ref, a.to_x, a.to_y);
+    for (const e of [from, to]) if (e.byRef) Object.assign(e, center(e.el));
+    for (const e of [from, to]) if (e.x < 0 || e.y < 0 || e.x > innerWidth || e.y > innerHeight) throw new Error("The start and end of the drag don't fit in the viewport together. Scroll so both are visible, or use a smaller drag.");
+    return { from, to };
+  }
+
+  async function drag(a: DragArgs): Promise<string> {
+    const { from, to } = dragEnds(a);
+    if (isSensitive(from.el)) throw new Error("Dragging out of password/payment fields is disabled.");
+    const steps = a.steps ?? 10;
+    const source = from.el.closest<HTMLElement>('[draggable="true"], a[href], img');
+    const dt = new window.DataTransfer();
+    let html5 = false, accepted = false;
+    let last: Element = from.el;
+    const move = (target: Element, x: number, y: number): void => {
+      mouse(target, "pointermove", x, y, 0, { buttons: 1, detail: 0 });
+      mouse(target, "mousemove", x, y, 0, { buttons: 1, detail: 0 });
+    };
+    await overlay.drag(from, to, steps, {
+      begin() {
+        assertHost("drag", a._expectHost);
+        hoverTo(from.el, from.x, from.y);
+        mouse(from.el, "pointerdown", from.x, from.y, 0);
+        const downOk = mouse(from.el, "mousedown", from.x, from.y, 0);
+        if (downOk && typeof from.el.focus === "function") { try { from.el.focus({ preventScroll: true }); } catch { /* ignore */ } }
+        html5 = !!source && downOk && dragEvent(source, "dragstart", from.x, from.y, dt);
+      },
+      async step(_i, px, py) {
+        const t = document.elementFromPoint(px, py);
+        if (!t) return;
+        move(t, px, py);
+        if (html5 && source) {
+          dragEvent(source, "drag", px, py, dt);
+          if (t !== last) { dragEvent(last, "dragleave", px, py, dt); dragEvent(t, "dragenter", px, py, dt); }
+          accepted = !dragEvent(t, "dragover", px, py, dt);
+        }
+        last = t;
+        await frame();
+      },
+    });
+    const target = document.elementFromPoint(to.x, to.y) ?? last;
+    if (html5 && source) {
+      if (accepted) dragEvent(target, "drop", to.x, to.y, dt);
+      dragEvent(source, "dragend", to.x, to.y, dt);
+    }
+    mouse(target, "pointerup", to.x, to.y, 0);
+    mouse(target, "mouseup", to.x, to.y, 0);
+    const drop = html5 ? `HTML5 drag: yes, drop accepted: ${accepted ? "yes" : "no"}` : "HTML5 drag: no";
+    return `dragged ${roleOf(from.el)} "${nameOf(from.el)}" from ${from.x},${from.y} to ${to.x},${to.y} (${drop})`;
+  }
+
+  async function act<A extends Guarded, R>(cmd: string, fn: (args: A) => R, args: A, point: { x: number; y: number } | null, { rippleAt = false } = {}): Promise<R> {
     try {
       if (point) await overlay.glide(point.x, point.y); else overlay.wake();
     } catch { /* cosmetic only */ }
+    assertHost(cmd, args._expectHost);
     const result = fn(args);
     if (point && rippleAt) { try { overlay.ripple(point.x, point.y); } catch { /* cosmetic only */ } }
     return result;
@@ -509,17 +620,20 @@
   const handlers = {
     viewport: async () => {
       try { await overlay.hideForScreenshot(); } catch { /* cosmetic only */ }
-      return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio };
+      return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scrollX, scrollY };
     },
+    flash_region: (a: { x: number; y: number; width: number; height: number }) => { try { overlay.flashRegion(a); } catch { /* cosmetic only */ } return true; },
     read_page, get_page_text, find,
-    click: (a: ClickArgs) => act(click, a, resolveTarget(a), { rippleAt: true }),
-    type: (a: { text: string; ref?: string }) => {
+    click: (a: ClickArgs) => act("click", click, a, resolveTarget(a), { rippleAt: true }),
+    hover: (a: Target & Guarded) => { const t = resolveTarget(a); return act("hover", () => hover(t), a, t); },
+    drag,
+    type: (a: { text: string; ref?: string } & Guarded) => {
       const el = a.ref != null ? null : deepActive();
-      return act(type, a, a.ref != null ? refPoint(a.ref) : el && el !== document.body ? center(el) : null);
+      return act("type", type, a, a.ref != null ? refPoint(a.ref) : el && el !== document.body ? center(el) : null);
     },
-    form_input: (a: Parameters<typeof form_input>[0]) => act(form_input, a, refPoint(a.ref), { rippleAt: true }),
-    scroll: (a: Parameters<typeof scroll>[0]) => act(scroll, a, a.x != null && a.y != null ? { x: a.x, y: a.y } : null),
-    key: (a: { keys: string }) => act(key, a, null),
+    form_input: (a: Parameters<typeof form_input>[0] & Guarded) => act("form_input", form_input, a, refPoint(a.ref), { rippleAt: true }),
+    scroll: (a: Parameters<typeof scroll>[0] & Guarded) => act("scroll", scroll, a, a.x != null && a.y != null ? { x: a.x, y: a.y } : null),
+    key: (a: { keys: string } & Guarded) => act("key", key, a, null),
   };
   // The caller (background.ts) sends each command the arguments its tool schema allows.
   const handlerTable: Record<string, (a: never) => unknown> = handlers;

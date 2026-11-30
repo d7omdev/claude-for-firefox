@@ -214,10 +214,19 @@ async function ensureContent(tab: browser.tabs.Tab): Promise<void> {
   await browser.tabs.executeScript(id, { file: "content.js", runAt: "document_idle" });
 }
 
+// Commands that deliver input to the page. The page re-checks the host right before acting.
+const INPUT_CMDS: ReadonlySet<string> = new Set(["click", "type", "key", "form_input", "scroll", "hover", "drag"]);
+
+function hostOf(url: string | undefined): string | undefined {
+  try { return url ? new URL(url).hostname : undefined; } catch { return undefined; }
+}
+
 async function content(tabId: number | undefined, cmd: string, args: CmdArgs): Promise<{ tab: browser.tabs.Tab; result: unknown }> {
   const tab = await pageTab(tabId);
+  const expectHost = INPUT_CMDS.has(cmd) ? hostOf(tab.url) : undefined;
   await ensureContent(tab);
-  const res = (await browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args }, { frameId: 0 })) as PageReply | undefined;
+  const sent = expectHost ? { ...args, _expectHost: expectHost } : args;
+  const res = (await browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args: sent }, { frameId: 0 })) as PageReply | undefined;
   if (!res) throw new Error("No response from page.");
   if (!res.ok) throw new Error(res.error);
   return { tab, result: res.result };
@@ -233,6 +242,27 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+const ZOOM_MAX_SIDE = 1568;
+
+interface Viewport { width: number; height: number; dpr: number; scrollX: number; scrollY: number }
+
+// Brings the tab to the front, makes sure the page script is loaded and hides its overlay for the capture.
+async function readyForCapture(tabId: number | undefined): Promise<Viewport & { tab: browser.tabs.Tab }> {
+  let tab = await pageTab(tabId);
+  if (!tab.active) {
+    tab = (await browser.tabs.update(idOf(tab), { active: true }))!;
+    await sleep(350);
+  }
+  await ensureContent(tab);
+  const vp = (await browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd: "viewport", args: {} }, { frameId: 0 })) as PageReply | undefined;
+  if (!vp || !vp.ok) throw new Error((vp && !vp.ok && vp.error) || "Could not read viewport size.");
+  return { tab, ...(vp.result as Viewport) };
+}
+
+function sendToPage(tab: browser.tabs.Tab, cmd: string, args: unknown): void {
+  browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args }, { frameId: 0 }).catch(() => {});
+}
 
 // ---------------- commands ----------------
 type Command = (args: CmdArgs) => Promise<unknown>;
@@ -278,15 +308,7 @@ const commands: Record<string, Command> = {
   },
 
   async screenshot({ tabId }) {
-    let tab = await pageTab(tabId);
-    if (!tab.active) {
-      tab = (await browser.tabs.update(idOf(tab), { active: true }))!;
-      await sleep(350);
-    }
-    await ensureContent(tab);
-    const vp = (await browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd: "viewport", args: {} }, { frameId: 0 })) as PageReply | undefined;
-    if (!vp || !vp.ok) throw new Error((vp && !vp.ok && vp.error) || "Could not read viewport size.");
-    const { width, height } = vp.result as { width: number; height: number };
+    const { tab, width, height } = await readyForCapture(tabId);
     await sleep(60);
     const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId!, { format: "png" });
     const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
@@ -298,6 +320,41 @@ const commands: Record<string, Command> = {
     return { data, width, height, tabId: tab.id, url: tab.url };
   },
 
+  async zoom({ tabId, x, y, width, height, scale }) {
+    const { tab, width: vw, height: vh, dpr, scrollX, scrollY } = await readyForCapture(tabId);
+    const left = Math.min(Math.max(Math.round(x as number), 0), vw);
+    const top = Math.min(Math.max(Math.round(y as number), 0), vh);
+    const w = Math.min(Math.round(width as number), vw - left);
+    const h = Math.min(Math.round(height as number), vh - top);
+    if (w < 1 || h < 1) throw new Error(`The region is outside the ${vw}x${vh} viewport.`);
+    const px = Math.min((scale as number | undefined) ?? dpr, ZOOM_MAX_SIDE / Math.max(w, h));
+    await sleep(60);
+    // rect is relative to the document, not the viewport
+    const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId!, {
+      format: "png", rect: { x: left + scrollX, y: top + scrollY, width: w, height: h }, scale: px,
+    });
+    const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const region = { x: left, y: top, width: w, height: h };
+    sendToPage(tab, "flash_region", region);
+    return { data: dataUrl.split(",")[1] ?? "", region, outWidth: bmp.width, outHeight: bmp.height, tabId: tab.id };
+  },
+
+  async resize_window({ tabId, width, height }) {
+    const tab = await resolveTab(tabId);
+    const winId = tab.windowId!;
+    const before = await browser.windows.get(winId);
+    await browser.windows.update(winId, { state: "normal", width: width as number, height: height as number });
+    await sleep(300);
+    const after = await browser.windows.get(winId);
+    const size = (w: browser.windows.Window): string => `${w.width}x${w.height}`;
+    const [viewport] = await browser.tabs.executeScript(idOf(tab), { code: "innerWidth + 'x' + innerHeight" }).catch(() => [undefined]);
+    return {
+      windowId: winId, requested: `${width}x${height}`, window: size(after), viewport: viewport ?? "unknown",
+      previous: size(before), ...(before.state !== "normal" ? { previousState: before.state } : {}),
+      ...(size(after) !== `${width}x${height}` ? { note: "the window manager ignored the size" } : {}),
+    };
+  },
+
   // Local folders: off unless the user turns them on, and only the folders the user typed into Options.
   async local_config() {
     const { localEnabled = false, localFolders = [] } = (await browser.storage.local.get(["localEnabled", "localFolders"])) as { localEnabled?: boolean; localFolders?: string[] };
@@ -306,7 +363,7 @@ const commands: Record<string, Command> = {
 };
 
 // Page-level commands handled by content.ts
-for (const c of ["read_page", "get_page_text", "find", "click", "type", "key", "scroll", "form_input"]) {
+for (const c of ["read_page", "get_page_text", "find", "click", "type", "key", "scroll", "form_input", "hover", "drag"]) {
   commands[c] = async (args) => (await content(args.tabId, c, args)).result;
 }
 
@@ -315,6 +372,7 @@ function summarize(cmd: string, args: CmdArgs, result: unknown): string {
   if (typeof a.text === "string") a.text = `(${a.text.length} characters)`; // never store what was typed
   let s = JSON.stringify(a);
   if (s === "{}") s = "";
+  if (cmd === "zoom" && result) s += ` → ${(result as { outWidth: number }).outWidth}x${(result as { outHeight: number }).outHeight}`;
   if (cmd === "screenshot" && result) s += ` → ${(result as { width: number }).width}x${(result as { height: number }).height}`;
   return s.slice(0, 200);
 }
