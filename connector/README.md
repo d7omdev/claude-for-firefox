@@ -27,6 +27,8 @@ Firefox, plus the Firefox-based browsers Zen, LibreWolf, Floorp and Waterfox whe
 
 Pages opened from an approved local folder are served by the helper and can read any of your approved folders, not only their own. Approve only folders you are happy to expose to those pages. The add-on refuses your home folder and filesystem roots.
 
+Uploading files from these folders to websites (`file_upload`) is a separate switch in the add-on's Options page, "Allow Claude to upload files from these folders", and is off by default.
+
 ### Claude Desktop or another MCP client
 
 The install command prints the exact settings for your computer. They look like this:

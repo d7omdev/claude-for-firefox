@@ -38,8 +38,8 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: str
   return void (req.method === "HEAD" ? res.end() : pipeline(fs.createReadStream(file, { start, end }), res, () => {}));
 }
 
-interface LocalConfig { enabled: boolean; raw: string[] }
-export interface LocalInfoResult { enabled: boolean; folders: string[]; port: number; key: string }
+interface LocalConfig { enabled: boolean; uploads: boolean; raw: string[] }
+export interface LocalInfoResult { enabled: boolean; uploads: boolean; folders: string[]; port: number; key: string }
 
 // Read-only file serving for open_local. The add-on's Options page decides which folders are approved; Firefox
 // add-ons can't open file:// addresses themselves. `ask` sends a command to the add-on.
@@ -53,8 +53,8 @@ export function createLocal(ask: (cmd: string, args: Record<string, unknown>) =>
   // At most 3 s old, so turning local folders off in the add-on takes effect at once.
   async function config(): Promise<LocalConfig> {
     if (cache.value && Date.now() - cache.at < 3000) return cache.value;
-    const cfg = (await ask("local_config", {})) as { enabled?: unknown; folders?: unknown };
-    const value = { enabled: !!cfg.enabled, raw: Array.isArray(cfg.folders) ? cfg.folders.map(String) : [] };
+    const cfg = (await ask("local_config", {})) as { enabled?: unknown; uploads?: unknown; folders?: unknown };
+    const value = { enabled: !!cfg.enabled, uploads: !!cfg.enabled && !!cfg.uploads, raw: Array.isArray(cfg.folders) ? cfg.folders.map(String) : [] };
     cache = { at: Date.now(), value };
     return value;
   }
@@ -96,7 +96,7 @@ export function createLocal(ask: (cmd: string, args: Record<string, unknown>) =>
     const cfg = await config();
     if (cfg.enabled) await (listening ||= listen().catch((e) => { listening = null; throw e; }));
     else stop();
-    return { enabled: cfg.enabled, folders: cfg.raw, port, key };
+    return { enabled: cfg.enabled, uploads: cfg.uploads, folders: cfg.raw, port, key };
   }
 
   return { info, close: stop };

@@ -176,7 +176,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "file_upload", title: "Upload files",
-    description: "Put files into a file input on the page, as if the user had picked them, using the input's ref from read_page or find (listed as textbox[file]). Do not click file inputs. Each file must be inside a folder the user approved (Claude for Firefox add-on > Options > Local folders, which must also be switched on in the toolbar popup); anything else is refused. At most 10 files and 25 MB in total, and more than one file only for an input that allows several.",
+    description: "Put files into a file input on the page, as if the user had picked them, using the input's ref from read_page or find (listed as textbox[file]). Do not click file inputs. Always ask the user to confirm which files to upload, and to which page, before calling this. Each file must be inside a folder the user approved (Claude for Firefox add-on > Options > Local folders, switched on in the toolbar popup), and the user must also have turned on 'Allow Claude to upload files from these folders' there; otherwise it is refused. At most 10 files and 25 MB in total, and more than one file only for an input that allows several.",
     inputSchema: obj({
       ref: { type: "string", description: "Element ref of the file input." },
       paths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 10, description: "Full paths of the files to upload." },
@@ -276,7 +276,7 @@ function checkValue(v: unknown, s: SchemaProp, name: string): string {
   } else if (isPlainObject(v) && s.properties) {
     for (const r of s.required ?? []) if (v[r] === undefined) return `'${name}.${r}' is required`;
     for (const [k, item] of Object.entries(v)) {
-      const sub = s.properties[k];
+      const sub = Object.hasOwn(s.properties, k) ? s.properties[k] : undefined;
       if (!sub) { if (s.additionalProperties === false) return `unknown key '${name}.${k}'`; continue; }
       const p = checkValue(item, sub, `${name}.${k}`);
       if (p) return p;
@@ -298,7 +298,7 @@ export function checkArgs(tool: Tool, args: unknown): string {
   const { properties, required } = tool.inputSchema;
   for (const r of required) if (args[r] === undefined) return `'${r}' is required`;
   for (const [k, v] of Object.entries(args)) {
-    const s = properties[k];
+    const s = Object.hasOwn(properties, k) ? properties[k] : undefined;
     if (!s) return `unknown argument '${k}'. Allowed: ${Object.keys(properties).join(", ") || "none"}`;
     const p = checkValue(v, s, k);
     if (p) return p;

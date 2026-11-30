@@ -9,7 +9,7 @@ import type { Forwarder } from "../src/lib/link";
 
 const posix = process.platform !== "win32";
 
-function setup(t: test.TestContext, enabled = true, approve = true) {
+function setup(t: test.TestContext, enabled = true, approve = true, uploads = true) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cff-up-")));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const approved = path.join(base, "approved");
@@ -19,7 +19,7 @@ function setup(t: test.TestContext, enabled = true, approve = true) {
   fs.writeFileSync(path.join(approved, "a.txt"), "hello");
   fs.writeFileSync(path.join(approved, "sub", "b file.txt"), "xy");
   fs.writeFileSync(path.join(secret, "key"), "private");
-  const link: Forwarder = { forward: async () => ({ enabled, folders: approve ? [approved] : [], port: 4321, key: "k".repeat(32) }) };
+  const link: Forwarder = { forward: async () => ({ enabled, uploads, folders: approve ? [approved] : [], port: 4321, key: "k".repeat(32) }) };
   return { base, approved, secret, link };
 }
 
@@ -90,4 +90,19 @@ test("file_upload and read_network_requests schemas", () => {
   assert.match(checkArgs(net, { headers: true }), /unknown argument/);
   assert.ok(FORWARDED_CMDS.has("file_upload") && FORWARDED_CMDS.has("read_network_requests"));
   assert.strictEqual(net.annotations.readOnlyHint, true);
+});
+
+test("uploads need their own switch on top of local folders", async (t) => {
+  const { approved, link } = setup(t, true, true, false);
+  await assert.rejects(run(link, path.join(approved, "a.txt")), /File uploads are switched off.*Options.*Allow Claude to upload/);
+});
+
+test("checkArgs does not read inherited names as properties", () => {
+  const tool = TOOL_MAP.get("click")!;
+  assert.match(checkArgs(tool, { constructor: 1, x: 1, y: 1 }), /unknown argument 'constructor'/);
+  assert.match(checkArgs(TOOL_MAP.get("file_upload")!, { ref: "r", paths: ["/a"], toString: 1 }), /unknown argument 'toString'/);
+});
+
+test("the file_upload description tells the model to confirm with the user", () => {
+  assert.match(TOOL_MAP.get("file_upload")!.description, /ask the user to confirm/i);
 });

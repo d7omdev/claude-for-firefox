@@ -1,14 +1,46 @@
 import { TOOLS, TOOL_MAP, checkArgs } from "./tools";
-import { normalizeWebUrl, sleep } from "./util";
+import { isHistoryStep, normalizeWebUrl, originOf, sleep } from "./util";
 import { ONLY_WEB } from "./messages";
 import { textResult, errorResult, zoomResult, type ToolResult, type ZoomData } from "./results";
 import { connectionStatus } from "./status";
 import { openLocal } from "./local-open";
 import { uploadArgs } from "./upload";
-import { runBatch, type Action } from "./batch";
+import { INPUT_TOOLS, runBatch, type Action } from "./batch";
 import type { Forwarder } from "./link";
 
-const isHistoryStep = (url: unknown): boolean => /^(back|forward)$/i.test(String(url).trim());
+// The last origin each tab was seen on, from results that carry a url. A single input call is pinned to it, so a tab
+// that has since moved to another site is refused instead of receiving input meant for the page Claude last saw.
+const seen = new Map<number, string>();
+let lastTab: number | undefined;
+
+export function forgetOrigins(): void { seen.clear(); lastTab = undefined; }
+
+function remember(name: string, args: Record<string, unknown>, raw: unknown): void {
+  if (name === "tab_close") {
+    const id = args.tabId;
+    if (typeof id === "number") { seen.delete(id); if (lastTab === id) lastTab = undefined; }
+    return;
+  }
+  if (name === "tabs_list" && Array.isArray(raw)) {
+    for (const t of raw) {
+      const o = isRecord(t) ? originOf(t.url) : undefined;
+      if (o && isRecord(t) && typeof t.tabId === "number") seen.set(t.tabId, o);
+    }
+    return;
+  }
+  if (typeof raw === "string") {
+    // read_page starts with "title | url | viewport WxH"
+    const m = name === "read_page" && typeof args.tabId === "number" ? / \| (https?:\/\/[^\s|]+) \| viewport \d+x\d+/.exec(raw.split("\n", 1)[0]!) : null;
+    const o = m ? originOf(m[1]) : undefined;
+    if (o) seen.set(args.tabId as number, o);
+    return;
+  }
+  if (!isRecord(raw) || typeof raw.tabId !== "number") return;
+  const o = originOf(raw.url);
+  if (!o) return;
+  seen.set(raw.tabId, o);
+  lastTab = raw.tabId;
+}
 
 interface ScreenshotData { data: string; width: number; height: number; tabId: number }
 
@@ -53,8 +85,13 @@ async function dispatch(link: Forwarder, name: string, args: Record<string, unkn
     args = { ...args, url };
   }
   if (name === "file_upload") args = await uploadArgs(link, args);
-  if (expectHost) args = { ...args, _expectHost: expectHost };
+  if (INPUT_TOOLS.has(name) && expectHost === undefined) {
+    const tabId = typeof args.tabId === "number" ? args.tabId : lastTab;
+    const known = tabId === undefined ? undefined : seen.get(tabId);
+    if (known !== undefined) args = { ...args, tabId, _expectHost: known };
+  } else if (expectHost !== undefined) args = { ...args, _expectHost: expectHost };
   const raw = await link.forward(name, args);
+  remember(name, args, raw);
   if (name === "screenshot") return { result: withDialogs(screenshotResult(raw as ScreenshotData), raw), raw };
   if (name === "zoom") return { result: withDialogs(zoomResult(raw as ZoomData), raw), raw };
   return { result: withDialogs(textResult(stripDialogs(raw)), raw), raw };

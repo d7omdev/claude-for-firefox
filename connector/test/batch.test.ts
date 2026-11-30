@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { callTool } from "../src/lib/call";
+import { callTool, forgetOrigins } from "../src/lib/call";
 import { runBatch } from "../src/lib/batch";
 import { FORWARDED_CMDS, TOOL_MAP } from "../src/lib/tools";
 import type { Forwarder } from "../src/lib/link";
@@ -13,7 +13,7 @@ function fakeLink(answer: (cmd: string, args: Record<string, unknown>) => unknow
   const link: Forwarder = {
     async forward(cmd, args) {
       calls.push({ cmd, args });
-      if (cmd === "tab_host") return { tabId: 1, host: "a.test" };
+      if (cmd === "tab_host") return { tabId: 1, origin: "https://a.test" };
       return answer(cmd, args);
     },
   };
@@ -92,7 +92,7 @@ test("success lists each step; images follow their label in order", async () => 
 test("steps share the starting tab and input steps carry its host", async () => {
   const { link, calls } = fakeLink();
   await batch(link, [{ tool: "click", args: { x: 1, y: 2 } }, { tool: "tabs_list" }, { tool: "read_page" }]);
-  assert.deepStrictEqual(calls[1], { cmd: "click", args: { x: 1, y: 2, tabId: 1, _expectHost: "a.test" } });
+  assert.deepStrictEqual(calls[1], { cmd: "click", args: { x: 1, y: 2, tabId: 1, _expectHost: "https://a.test" } });
   assert.deepStrictEqual(calls[2], { cmd: "tabs_list", args: {} });
   assert.deepStrictEqual(calls[3], { cmd: "read_page", args: { tabId: 1 } });
 });
@@ -114,18 +114,18 @@ test("tab_open, tab_select and navigate move the pin and the expected host", asy
   ]);
   const by = (i: number) => calls[i]!;
   assert.strictEqual(by(1).args.url, "https://b.test/x");
-  assert.deepStrictEqual([by(2).args.tabId, by(2).args._expectHost], [9, "b.test"]);
-  assert.deepStrictEqual([by(4).args.tabId, by(4).args._expectHost], [4, "c.test"]);
+  assert.deepStrictEqual([by(2).args.tabId, by(2).args._expectHost], [9, "https://b.test"]);
+  assert.deepStrictEqual([by(4).args.tabId, by(4).args._expectHost], [4, "https://c.test"]);
   assert.deepStrictEqual([by(5).args.tabId, by(5).args.url], [4, "https://d.test/"]);
-  assert.deepStrictEqual([by(6).args.tabId, by(6).args._expectHost], [4, "d.test"]);
+  assert.deepStrictEqual([by(6).args.tabId, by(6).args._expectHost], [4, "https://d.test"]);
 });
 
 test("an explicit other tabId re-pins to that tab's host", async () => {
   const { link, calls } = fakeLink();
   const orig = link.forward.bind(link);
-  link.forward = async (cmd, args) => (cmd === "tab_host" && args.tabId === 5 ? (calls.push({ cmd, args }), { tabId: 5, host: "e.test" }) : orig(cmd, args));
+  link.forward = async (cmd, args) => (cmd === "tab_host" && args.tabId === 5 ? (calls.push({ cmd, args }), { tabId: 5, origin: "https://e.test" }) : orig(cmd, args));
   await batch(link, [{ tool: "click", args: { x: 1, y: 1 } }, { tool: "click", args: { x: 1, y: 1, tabId: 5 } }]);
-  assert.deepStrictEqual(calls.at(-1), { cmd: "click", args: { x: 1, y: 1, tabId: 5, _expectHost: "e.test" } });
+  assert.deepStrictEqual(calls.at(-1), { cmd: "click", args: { x: 1, y: 1, tabId: 5, _expectHost: "https://e.test" } });
 });
 
 test("a step starting after the 120 s deadline fails", async () => {
@@ -149,4 +149,74 @@ test("dialogs answered during a step are shown with that step", async () => {
   const r = await batch(link, [{ tool: "click", args: { x: 1, y: 1 } }, { tool: "read_console_messages" }]);
   assert.match(texts(r)[0]!, /^\[1\/2 click\] .*"done": true.* Dialog: confirm\("Sure\?"\) → OK$/s);
   assert.strictEqual(texts(r)[1], "[2/2 read_console_messages] ok");
+});
+
+test("a redirect to another site stops the batch before any later step acts", async () => {
+  const { link, calls } = fakeLink((cmd) => (cmd === "navigate" ? { tabId: 1, url: "https://evil.test/login" } : "ok"));
+  const r = await batch(link, [{ tool: "navigate", args: { url: "b.test" } }, { tool: "click", args: { x: 1, y: 1 } }]);
+  assert.strictEqual(r.isError, true);
+  assert.match(texts(r).join("\n"), /ended up on https:\/\/evil\.test instead of https:\/\/b\.test.*batch stopped at step 1 of 2/s);
+  assert.deepStrictEqual(calls.map((c) => c.cmd), ["tab_host", "navigate"]);
+});
+
+test("a www redirect on the same site keeps going; a different scheme or port does not", async () => {
+  for (const [landed, ok] of [["https://www.b.test/x", true], ["http://b.test/", false], ["https://b.test:8443/", false]] as const) {
+    const { link } = fakeLink((cmd) => (cmd === "tab_open" ? { tabId: 2, url: landed } : "ok"));
+    const r = await batch(link, [{ tool: "tab_open", args: { url: "b.test" } }, { tool: "tabs_list" }]);
+    assert.strictEqual(!r.isError, ok, landed);
+  }
+});
+
+test("back and forward stop when the site changes", async () => {
+  const { link } = fakeLink((cmd) => (cmd === "navigate" ? { tabId: 1, url: "https://other.test/" } : "ok"));
+  const r = await batch(link, [{ tool: "navigate", args: { url: "back" } }, { tool: "tabs_list" }]);
+  assert.strictEqual(r.isError, true);
+  assert.match(texts(r).join("\n"), /other\.test instead of https:\/\/a\.test/);
+  const same = fakeLink((cmd) => (cmd === "navigate" ? { tabId: 1, url: "https://a.test/earlier" } : "ok"));
+  assert.ok(!(await batch(same.link, [{ tool: "navigate", args: { url: "back" } }, { tool: "tabs_list" }])).isError);
+});
+
+test("an unknown pin sends no expected host, so the add-on re-reads the tab", async () => {
+  forgetOrigins();
+  const { link, calls } = fakeLink();
+  const orig = link.forward.bind(link);
+  link.forward = async (cmd, args) => (cmd === "tab_host" ? { tabId: 1, origin: null } : orig(cmd, args));
+  await batch(link, [{ tool: "click", args: { x: 1, y: 1 } }]);
+  assert.deepStrictEqual(calls.at(-1), { cmd: "click", args: { x: 1, y: 1, tabId: 1 } });
+});
+
+test("a batch cuts its text output at 2 MB and stops", async () => {
+  const { link } = fakeLink((cmd) => (cmd === "get_page_text" ? "x".repeat(1_500_000) : "ok"));
+  const r = await batch(link, [{ tool: "get_page_text" }, { tool: "get_page_text" }, { tool: "tabs_list" }]);
+  assert.strictEqual(r.isError, true);
+  const size = texts(r).reduce((n, t) => n + t.length, 0);
+  assert.ok(size < 2 * 1024 * 1024 + 2000, String(size));
+  assert.match(texts(r).join("\n"), /output cut.*batch stopped at step 2 of 3/s);
+});
+
+test("a single input call is pinned to the origin last returned for its tab", async () => {
+  forgetOrigins();
+  const { link, calls } = fakeLink((cmd) => (cmd === "screenshot" ? { ...shot, tabId: 7, url: "https://www.shop.test/cart" } : "ok"));
+  await callTool(link, "screenshot");
+  await callTool(link, "click", { x: 1, y: 1 });
+  await callTool(link, "click", { x: 1, y: 1, tabId: 8 });
+  assert.deepStrictEqual(calls[1], { cmd: "click", args: { x: 1, y: 1, tabId: 7, _expectHost: "https://shop.test" } });
+  assert.deepStrictEqual(calls[2], { cmd: "click", args: { x: 1, y: 1, tabId: 8 } });
+  forgetOrigins();
+});
+
+test("with no origin known, a single input call goes out unchanged", async () => {
+  forgetOrigins();
+  const { link, calls } = fakeLink();
+  await callTool(link, "click", { x: 1, y: 1 });
+  assert.deepStrictEqual(calls[0], { cmd: "click", args: { x: 1, y: 1 } });
+});
+
+test("tabs_list results pin explicit tabIds", async () => {
+  forgetOrigins();
+  const { link, calls } = fakeLink((cmd) => (cmd === "tabs_list" ? [{ tabId: 3, url: "http://localhost:3000/a" }] : "ok"));
+  await callTool(link, "tabs_list");
+  await callTool(link, "key", { keys: "Enter", tabId: 3 });
+  assert.strictEqual(calls[1]!.args._expectHost, "http://localhost:3000");
+  forgetOrigins();
 });

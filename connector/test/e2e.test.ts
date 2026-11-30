@@ -35,7 +35,7 @@ function fakeFirefox(t: TestContext, env: NodeJS.ProcessEnv, answer: Answer) {
     const body = answer(msg);
     if (body) host.stdin.write(encode({ id: msg.id, ...body }));
   }));
-  host.stdin.write(encode({ type: "hello", version: "1.6.0" }));
+  host.stdin.write(encode({ type: "hello", version: "1.6.1" }));
   t.after(() => host.kill());
   return { host, seen };
 }
@@ -77,7 +77,7 @@ test("without a host, tools explain how to get connected", async (t) => {
   const { env } = sandbox(t);
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
-  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.6.0" });
+  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.6.1" });
   assert.strictEqual((await rpc("tools/list")).result.tools.length, 25);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
@@ -112,7 +112,7 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
   assert.match(textOf(failing), /no tab_close/);
 
   const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
-  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.6.0", connected: true, addon_version: "1.6.0", addon_up_to_date: true, advice: undefined });
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.6.1", connected: true, addon_version: "1.6.1", addon_up_to_date: true, advice: undefined });
 });
 
 test("host exits and removes its socket when Firefox closes stdin", async (t) => {
@@ -315,7 +315,7 @@ test("file_upload forwards only local addresses and names, never file bytes or p
   t.after(() => fs.rmSync(site, { recursive: true, force: true }));
   fs.writeFileSync(path.join(site, "report.pdf"), "SECRET-BYTES");
   const { seen } = fakeFirefox(t, env, (m) => {
-    if (m.cmd === "local_config") return { ok: true, result: { enabled: true, folders: [site] } };
+    if (m.cmd === "local_config") return { ok: true, result: { enabled: true, uploads: true, folders: [site] } };
     if (m.cmd === "file_upload") return { ok: true, result: "set 1 file on file input" };
     if (m.cmd === "read_network_requests") return { ok: true, result: "Network for https://a.test/:\n14:02:12.330 GET 200 xhr 84ms https://a.test/api?token=[redacted]" };
     return { ok: false, error: "unexpected" };

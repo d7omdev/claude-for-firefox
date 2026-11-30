@@ -4,7 +4,7 @@ import type { Forwarder } from "./link";
 
 const isDirectory = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-interface LocalInfo { enabled: boolean; folders: unknown; port: number; key: string }
+interface LocalInfo { enabled: boolean; uploads?: boolean; folders: unknown; port: number; key: string }
 
 export async function approvedFolders(link: Forwarder): Promise<{ info: LocalInfo; folders: (string | null)[] }> {
   const info = (await link.forward("local_info", {})) as LocalInfo;

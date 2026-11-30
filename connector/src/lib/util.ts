@@ -18,6 +18,18 @@ export function normalizeWebUrl(input: unknown): string | null {
   return u.href;
 }
 
+// scheme + host + port with one leading "www." dropped; the add-on computes the same form for the tab it acts on.
+export function originOf(url: unknown): string | undefined {
+  if (typeof url !== "string") return undefined;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
+    return `${u.protocol}//${u.hostname.toLowerCase().replace(/^www\./, "")}${u.port ? `:${u.port}` : ""}`;
+  } catch { return undefined; }
+}
+
+export const isHistoryStep = (url: unknown): boolean => /^(back|forward)$/i.test(String(url).trim());
+
 export function sameMajorMinor(a: string, b: string): boolean {
   const head = (v: string) => String(v).split(".").slice(0, 2).map((n) => parseInt(n, 10));
   const [x, y] = [head(a), head(b)];
