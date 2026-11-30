@@ -14,6 +14,7 @@ export interface BridgeStatus {
   connected: boolean;
   problem: HostProblem;
   lastError: string;
+  stopped: boolean;
 }
 
 export interface AuditEntry {

@@ -23,3 +23,7 @@ li { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; over
 .t { color: var(--muted); }
 .c { font-weight: 600; }
 .empty { color: var(--muted); border-bottom: 0; }
+.hero[data-state="stopped"] .dot { background: var(--bad); box-shadow: 0 0 0 4px var(--sunken); }
+.stop-row { display: flex; align-items: center; gap: 10px; margin: 10px 2px 0; color: var(--bad); font-size: 12px; }
+.stop-row span { flex: 1; }
+.stop-row[hidden] { display: none; }

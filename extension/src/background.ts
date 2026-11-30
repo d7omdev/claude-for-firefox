@@ -3,6 +3,7 @@ import type { AuditEntry, BridgeStatus, HostProblem } from "./setup";
 import { createNetworkLog, statusProblem, type NetEvent, type NetworkQuery } from "./lib/network";
 import { loadUploads } from "./lib/upload";
 import { originOf } from "./lib/origin";
+import { STOPPED_MESSAGE, applyStopAction, isStopAction, stopRefusal } from "./lib/stop";
 import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, TOAST_GAP_MS, DEFAULT_DIALOG_MODE, createReportLimiter, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
 
 const HOST_NAME = "claude_for_firefox";
@@ -18,11 +19,13 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let problem: HostProblem = "";
 let lastError = "";
 let dialogMode: DialogMode = DEFAULT_DIALOG_MODE;
+let stopped = false;
 
 // ---------------- badge / status ----------------
 function setBadge(): void {
   let text: string, color: string;
   if (!enabled) { text = "OFF"; color = "#808080"; }
+  else if (stopped) { text = "STOP"; color = "#c0392b"; }
   else if (connected) { text = "ON"; color = "#1a9c3a"; }
   else { text = "…"; color = "#c98a00"; }
   browser.browserAction.setBadgeText({ text });
@@ -30,7 +33,7 @@ function setBadge(): void {
 }
 
 function currentStatus(): BridgeStatus {
-  return { enabled, connected, problem, lastError };
+  return { enabled, connected, problem, lastError, stopped };
 }
 
 // ---------------- connection ----------------
@@ -93,7 +96,7 @@ function connect(): void {
   port = p;
   p.onMessage.addListener(onHostMessage);
   p.onDisconnect.addListener(onHostGone);
-  p.postMessage({ type: "hello", version: browser.runtime.getManifest().version });
+  p.postMessage({ type: "hello", version: browser.runtime.getManifest().version, stopped });
 }
 
 function onHostMessage(msg: { type?: string; id?: number | null; cmd?: unknown; args?: CmdArgs } | null): void {
@@ -136,7 +139,7 @@ browser.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local" || !("enabled" in changes || "dialogMode" in changes)) return;
   await loadSettings();
   if (!("enabled" in changes)) return;
-  if (!enabled) await stopDialogs();
+  if (!enabled) { await stopDialogs(); setStopped(false); }
   await syncHooks();
   syncNetwork();
   disconnect();
@@ -207,10 +210,26 @@ async function stopDialogs(): Promise<void> {
   }
 }
 
+const tellBar = (tabId: number): void => {
+  browser.tabs.sendMessage(tabId, { __claudeBar: true, until: agentActive.get(tabId) ?? 0, stopped }, { frameId: 0 }).catch(() => {});
+};
+
+// Stop is global and lives only in memory, so a browser restart clears it. In-flight commands are failed by the
+// helper at once; the page scripts check the flag again right before they dispatch events.
+function setStopped(next: boolean): void {
+  if (next === stopped) return;
+  stopped = next;
+  setBadge();
+  try { port?.postMessage({ type: "stopped", stopped }); } catch { /* the helper learns it from the next hello */ }
+  if (stopped) void stopDialogs();
+  browser.tabs.query({}).then((tabs) => { for (const t of tabs) if (t.id !== undefined) tellBar(t.id); }, () => {});
+}
+
 // Tells every frame of the tab that Claude is driving it, so their dialogs can be answered.
 function markActive(tabId: number): void {
   if ((agentActive.get(tabId) ?? 0) < Date.now()) reports.newWindow(tabId);
   agentActive.set(tabId, Date.now() + ACTIVE_WINDOW_MS);
+  tellBar(tabId);
   browser.tabs.sendMessage(tabId, { __claudeHooks: true, cmd: "dialogs_until", args: dialogState(tabId) }).catch(() => {});
 }
 
@@ -560,6 +579,8 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
   const replyPort = port;
   const reply = (body: { ok: true; result: unknown } | { ok: false; error: string }): void => { if (replyPort && port === replyPort) replyPort.postMessage({ id, ...body }); };
   if (!enabled) { reply({ ok: false, error: "Claude for Firefox is switched off in Firefox." }); return; }
+  const refused = stopRefusal(stopped, cmd);
+  if (refused) { reply({ ok: false, error: refused }); return; }
   let url = "";
   let t: browser.tabs.Tab | null = null;
   try {
@@ -573,17 +594,18 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
     const result = withDialogs(t?.id ?? (args.tabId as number | undefined), await fn(args));
+    if (stopRefusal(stopped, cmd)) throw new Error(STOPPED_MESSAGE);
     if (cmd !== "local_config" && cmd !== "tab_host") audit({ time: new Date().toISOString(), cmd, url, summary: priv ? "private window" : summarize(cmd, args, result) });
     reply({ ok: true, result });
   } catch (e) {
-    const error = (e as Error)?.message || String(e);
+    const error = stopRefusal(stopped, cmd) ?? ((e as Error)?.message || String(e));
     audit({ time: new Date().toISOString(), cmd, url, summary: priv ? "private window" : `ERROR: ${error}`.slice(0, 200) });
     reply({ ok: false, error });
   }
 }
 
 // ---------------- popup messaging ----------------
-interface HookMessage { type?: string; kind?: unknown; message?: unknown; label?: unknown }
+interface HookMessage { type?: string; action?: unknown; kind?: unknown; message?: unknown; label?: unknown }
 const isKind = (v: unknown): v is DialogKind => v === "alert" || v === "confirm" || v === "prompt";
 
 browser.runtime.onMessage.addListener((msg: HookMessage | undefined, sender: browser.runtime.MessageSender) => {
@@ -595,6 +617,11 @@ browser.runtime.onMessage.addListener((msg: HookMessage | undefined, sender: bro
       queueDialog(tabId, { kind: msg.kind, message: msg.message.slice(0, MESSAGE_MAX), label: msg.label.slice(0, 120) });
     }
     return undefined;
+  }
+  if (msg.type === "bar_query") return Promise.resolve({ until: tabId === undefined ? 0 : agentActive.get(tabId) ?? 0, stopped });
+  if (msg.type === "control") {
+    if (enabled && isStopAction(msg.action)) setStopped(applyStopAction(stopped, msg.action));
+    return Promise.resolve(currentStatus());
   }
   if (msg.type === "status") return Promise.resolve(currentStatus());
   if (msg.type === "retry") {

@@ -7,6 +7,8 @@ function showStatus(st: BridgeStatus | null): void {
   if (!st.enabled) { hero.dataset.state = "off"; $("status").textContent = "Paused"; $("detail").textContent = "Switch on to let Claude in"; }
   else if (st.connected) { hero.dataset.state = "connected"; $("status").textContent = "Connected"; $("detail").textContent = "Claude can use this Firefox"; }
   else { hero.dataset.state = "waiting"; $("status").textContent = "Not connected"; $("detail").textContent = "Open Setup & help to install the helper"; }
+  $("stopRow").hidden = !(st.enabled && st.stopped);
+  if (st.enabled && st.stopped) { hero.dataset.state = "stopped"; $("status").textContent = "Stopped"; $("detail").textContent = "Claude is paused until you resume"; }
   const err = st.enabled && !st.connected && st.problem ? HELPER_HINTS[st.problem] : "";
   $("err").textContent = err;
   $("err").hidden = !err;
@@ -41,6 +43,10 @@ $("enabled").addEventListener("change", async (ev) => {
 $("localEnabled").addEventListener("change", async (ev) => {
   await browser.storage.local.set({ localEnabled: (ev.target as HTMLInputElement).checked });
   setTimeout(refresh, 200);
+});
+$("resume").addEventListener("click", async (e) => {
+  if (!e.isTrusted) return;
+  showStatus(await browser.runtime.sendMessage({ type: "control", action: "resume" }).catch(() => null));
 });
 $("copy").addEventListener("click", async () => {
   let note: string;
