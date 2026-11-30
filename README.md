@@ -12,6 +12,10 @@ Unofficial. Not affiliated with Anthropic or Mozilla.
 
 The add-on's setup page walks through the same steps and shows live status.
 
+## Stop
+
+While Claude is acting on a tab, a small bar at the bottom of the page says "Claude is using this tab" with a **Stop** button. Pressing it pauses Claude everywhere: the toolbar badge turns red **STOP**, every request except `tabs_list` and `connection_status` is refused straight away (a running call or batch ends with a message telling Claude to ask you how to continue), and the bar and the toolbar popup offer **Resume**. Only a real click counts; Claude's own clicks can't press it, and it can't click on the bar. Stop is not saved: restarting Firefox clears it, and it's separate from switching the add-on off.
+
 ## Private windows
 
 If you allow the add-on in private windows, Claude can act there, but nothing about them is kept: the activity list in the toolbar popup shows "private window" instead of the address and what was done, the network log records no requests, and console capture is off.
