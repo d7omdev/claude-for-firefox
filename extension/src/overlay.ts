@@ -137,6 +137,64 @@
     play(arrow, [{ scale: 1 }, { scale: 0.82 }, { scale: 1 }], { duration: 220, easing: "ease-out" });
   }
 
+  function pathLine(layer: HTMLElement, from: Point, to: Point): SVGElement {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = layer.appendChild(document.createElementNS(NS, "svg"));
+    css(svg as unknown as HTMLElement, { position: "fixed", inset: "0", width: "100%", height: "100%", overflow: "visible" });
+    const line = svg.appendChild(document.createElementNS(NS, "line"));
+    const attrs: Record<string, string> = {
+      x1: String(from.x), y1: String(from.y), x2: String(to.x), y2: String(to.y),
+      stroke: ORANGE, "stroke-width": "2", "stroke-dasharray": "6 6", "stroke-linecap": "round", opacity: "0.7",
+    };
+    for (const [k, v] of Object.entries(attrs)) line.setAttribute(k, v);
+    return svg;
+  }
+
+  // Glides to `from`, holds the pointer pressed while it moves to `to` in `steps` moves, then releases with a
+  // ripple. `begin` runs once the pointer is pressed, before the first move (it may throw to cancel); `step`
+  // runs after each move so the page sees the motion over time.
+  async function drag(from: Point, to: Point, steps: number, hooks: DragHooks): Promise<void> {
+    await glide(from.x, from.y);
+    const layer = mount();
+    const press = play(arrow, [{ scale: 1 }, { scale: 0.82 }], { duration: 120, fill: "forwards", easing: "ease-out" });
+    const release = (): void => { press?.cancel(); };
+    let trail: SVGElement | undefined;
+    try {
+      await hooks.begin();
+      trail = pathLine(layer, from, to);
+      for (let i = 1; i <= steps; i++) {
+        const t = minJerk(i / steps);
+        const x = from.x + (to.x - from.x) * t, y = from.y + (to.y - from.y) * t;
+        place(x, y);
+        await hooks.step(i, x, y);
+      }
+    } catch (e) {
+      release();
+      trail?.remove();
+      throw e;
+    }
+    release();
+    ripple(to.x, to.y);
+    if (trail) {
+      const gone = trail;
+      const fade = play(gone as unknown as HTMLElement, [{ opacity: 1 }, { opacity: 0 }], { duration: reduced ? 1 : 600, fill: "forwards" });
+      if (fade) fade.onfinish = () => gone.remove(); else gone.remove();
+    }
+  }
+
+  function flashRegion(r: { x: number; y: number; width: number; height: number }): void {
+    wake();
+    hiddenUntil = 0;
+    clearTimeout(hideTimer);
+    wrap?.style.setProperty("visibility", "visible", "important");
+    const box = make(mount(), "div", {
+      position: "fixed", left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`,
+      outline: `2px solid ${ORANGE}`, "outline-offset": "0", "box-sizing": "border-box",
+    });
+    const fade = play(box, [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: reduced ? 1 : 400, fill: "forwards" });
+    if (fade) fade.onfinish = () => box.remove(); else box.remove();
+  }
+
   // Keep the overlay out of screenshots so Claude sees the real page.
   function hideFor(ms: number): void {
     hiddenUntil = performance.now() + ms;
@@ -157,5 +215,5 @@
     if (wrap) await nextPaint();
   }
 
-  window.__claudeOverlay = { wake, glide, ripple, hideForScreenshot };
+  window.__claudeOverlay = { wake, glide, ripple, drag, flashRegion, hideForScreenshot };
 })();
