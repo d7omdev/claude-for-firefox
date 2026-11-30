@@ -53,6 +53,7 @@ The install command prints the exact settings for your computer. They look like 
 | `read_page`, `get_page_text`, `find` | Page structure with element refs, visible text, and element search. |
 | `click`, `hover`, `drag` | Pointer input by ref or x,y. `hover` opens menus; `drag` handles pointer-based and HTML5 drag and drop. |
 | `type`, `key`, `form_input`, `scroll` | Keyboard input, selects and checkboxes, scrolling. Password and payment fields are refused. |
+| `read_console_messages` | The page's console output and uncaught errors since it loaded (filter by level or text), with obvious secrets redacted. While Claude works in a tab, pop-up dialogs (alert, confirm, prompt) are answered for it, as set in the add-on's Options, and reported in the next result. |
 | `resize_window` | Resize the Firefox window that holds a tab; reports the real window and viewport size. |
 | `open_local` | Open a file from a folder you approved. |
 | `wait` | Wait up to 10 seconds. |
