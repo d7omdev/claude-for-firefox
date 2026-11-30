@@ -5,3 +5,4 @@ extension/build/
 *.xpi
 .web-extension-id
 web-ext-artifacts/
+.claude/
