@@ -2,6 +2,7 @@ import net from "node:net";
 import { endpoint, readToken } from "./paths";
 import { NOT_CONNECTED } from "./messages";
 import { MAX_LINE } from "./config";
+import { askWaitMs } from "./tools";
 
 const CALL_TIMEOUT_MS = 40_000;
 
@@ -88,10 +89,11 @@ export const link = {
     const s = await this.connect();
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
+      const limit = CALL_TIMEOUT_MS + askWaitMs(cmd);
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Firefox didn't answer "${cmd}" within ${CALL_TIMEOUT_MS / 1000} seconds. The page may be busy or showing a pop-up window. Check the Firefox window, then try again.`));
-      }, CALL_TIMEOUT_MS);
+        reject(new Error(`Firefox didn't answer "${cmd}" within ${limit / 1000} seconds. The page may be busy or showing a pop-up window. Check the Firefox window, then try again.`));
+      }, limit);
       this.pending.set(id, { sock: s, resolve, reject, timer });
       s.write(`${JSON.stringify({ id, cmd, args })}\n`);
     });

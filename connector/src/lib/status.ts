@@ -4,11 +4,11 @@ import { sameMajorMinor } from "./util";
 import type { Forwarder } from "./link";
 
 export async function connectionStatus(link: Forwarder) {
-  let host: { addon_version?: string; stopped?: boolean };
+  let host: { addon_version?: string; stopped?: boolean; ask_before_acting?: boolean };
   try {
-    host = (await link.forward("connection_status", {})) as { addon_version?: string; stopped?: boolean };
+    host = (await link.forward("connection_status", {})) as { addon_version?: string; stopped?: boolean; ask_before_acting?: boolean };
   } catch (e) {
-    return { bridge_version: VERSION, connected: false, addon_version: null, addon_up_to_date: null, stopped: false, advice: (e as Error).message || NOT_CONNECTED };
+    return { bridge_version: VERSION, connected: false, addon_version: null, addon_up_to_date: null, stopped: false, ask_before_acting: false, advice: (e as Error).message || NOT_CONNECTED };
   }
   const addonVersion = host.addon_version || "unknown";
   const matches = sameMajorMinor(addonVersion, VERSION);
@@ -18,5 +18,5 @@ export async function connectionStatus(link: Forwarder) {
     : `The Firefox add-on is version ${addonVersion} but this connector is ${VERSION}. Things may not work until both are the same version. ` +
       "In Firefox, open the menu, choose Add-ons and themes, click the gear icon, and choose 'Check for Updates'. " +
       "To update the helper, run `npx claude-for-firefox@latest install` and restart Claude.";
-  return { bridge_version: VERSION, connected: true, addon_version: addonVersion, addon_up_to_date: matches, stopped, advice };
+  return { bridge_version: VERSION, connected: true, addon_version: addonVersion, addon_up_to_date: matches, stopped, ask_before_acting: host.ask_before_acting === true, advice };
 }

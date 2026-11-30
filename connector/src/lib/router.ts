@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type net from "node:net";
 import { log, MAX_LINE } from "./config";
-import { FORWARDED_CMDS } from "./tools";
+import { FORWARDED_CMDS, askWaitMs } from "./tools";
 import { safeEqual } from "./util";
 import { REINSTALL, STOPPED, ALLOWED_WHILE_STOPPED } from "./messages";
 
@@ -35,6 +35,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
   let nextId = crypto.randomBytes(4).readUInt32LE(0);
   let addonVersion: string | null = null;
   let stopped = false;
+  let askBeforeActing = false;
 
   function settle(hostId: number, body: Body): void {
     const p = pending.get(hostId);
@@ -49,7 +50,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
     const id = nextId++;
     const entry: PendingEntry = { cmd, client, clientId };
     const promise = client ? null : new Promise<Body>((resolve) => { entry.resolve = resolve; });
-    entry.timer = setTimeout(() => settle(id, { ok: false, error: `Firefox didn't answer "${cmd}" in time.` }), ADDON_TIMEOUT_MS);
+    entry.timer = setTimeout(() => settle(id, { ok: false, error: `Firefox didn't answer "${cmd}" in time.` }), ADDON_TIMEOUT_MS + askWaitMs(cmd));
     pending.set(id, entry);
     try {
       sendToAddon({ id, cmd, args });
@@ -60,7 +61,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
   }
 
   const OWN: Record<string, () => Promise<unknown>> = {
-    connection_status: async () => ({ connected: true, addon_version: addonVersion || "unknown", stopped }),
+    connection_status: async () => ({ connected: true, addon_version: addonVersion || "unknown", stopped, ask_before_acting: askBeforeActing }),
     local_info: async () => local.handle!(),
   };
 
@@ -132,9 +133,10 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
     });
   }
 
-  function fromAddon(msg: { type?: string; version?: unknown; stopped?: unknown; id?: number | null; ok?: boolean; result?: unknown; error?: string } | null): void {
+  function fromAddon(msg: { type?: string; version?: unknown; stopped?: unknown; ask?: unknown; id?: number | null; ok?: boolean; result?: unknown; error?: string } | null): void {
     if (!msg || typeof msg !== "object") return;
-    if (msg.type === "hello") { addonVersion = String(msg.version || "unknown").slice(0, 32); setStopped(msg.stopped === true); return; }
+    if (msg.type === "hello") { addonVersion = String(msg.version || "unknown").slice(0, 32); setStopped(msg.stopped === true); askBeforeActing = msg.ask === true; return; }
+    if (msg.type === "ask_mode") { askBeforeActing = msg.ask === true; return; }
     if (msg.type === "stopped") { setStopped(msg.stopped === true); return; }
     if (msg.id != null) settle(msg.id, msg.ok ? { ok: true, result: msg.result } : { ok: false, error: msg.error || "Firefox reported an error without details." });
   }
@@ -148,6 +150,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
 
   function closeAll(): void {
     stopped = false;
+    askBeforeActing = false;
     for (const id of [...pending.keys()]) settle(id, { ok: false, error: "Firefox disconnected before answering." });
     for (const c of clients) c.destroy();
   }

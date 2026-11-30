@@ -28,7 +28,13 @@ const hints = (readOnly: boolean, destructive: boolean, openWorld: boolean, idem
   readOnlyHint: readOnly, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld,
 });
 
-export const TOOLS: Tool[] = [
+// Acting in a tab the user already had open needs their OK in Firefox; reading never does.
+export const ACTING_TOOLS: ReadonlySet<string> = new Set(["navigate", "click", "hover", "drag", "file_upload", "type", "key", "scroll", "form_input", "tab_close"]);
+// A per-tab permission question can hold a command for up to 60 s, on top of the command itself.
+export const askWaitMs = (cmd: string): number => (ACTING_TOOLS.has(cmd) ? 60_000 : 0);
+const ASK_NOTE = " In a tab the user already had open this needs their OK in Firefox (they see a prompt and may refuse, or not answer), so prefer tab_open for new work. Tabs you opened yourself need no OK.";
+
+const RAW_TOOLS: Tool[] = [
   {
     name: "connection_status", title: "Connection status",
     description: "Report the connector version, whether Firefox is connected, the Claude for Firefox add-on's version, and whether the two versions match, with advice for the user if something needs doing. Use it when the user asks which version is running or when the Firefox tools misbehave.",
@@ -36,12 +42,12 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "tabs_list", title: "List tabs",
-    description: "List the open Firefox tabs: tabId, title, URL, whether each is active, and windowId.",
+    description: "List the open Firefox tabs: tabId, title, URL, whether each is active, and windowId. claudeMayAct says whether you may act in that tab without asking (tabs you opened). Reading any tab (screenshot, read_page, get_page_text, find, console, network) never needs permission.",
     inputSchema: obj({}), annotations: hints(true, false, false, true),
   },
   {
     name: "tab_open", title: "Open tab",
-    description: "Open a new tab at a URL, make it the active tab, and wait up to 15 s for it to load. Returns the new tabId.",
+    description: "Open a new tab at a URL, make it the active tab, and wait up to 15 s for it to load. Returns the new tabId. Tabs you open are yours to act in without asking; use this instead of taking over the user's existing tabs.",
     inputSchema: obj({ url: { type: "string", description: "The full web address (URL) to open" } }, ["url"]),
     annotations: hints(false, false, true),
   },
@@ -247,6 +253,7 @@ export const TOOLS: Tool[] = [
     annotations: hints(false, true, true),
   },
 ];
+export const TOOLS: Tool[] = RAW_TOOLS.map((t) => (ACTING_TOOLS.has(t.name) ? { ...t, description: t.description + ASK_NOTE } : t));
 export const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);

@@ -251,3 +251,23 @@ test("a single call refused for Stop surfaces the message as a tool error", asyn
   assert.strictEqual(r.isError, true);
   assert.strictEqual(texts(r)[0], `Error: ${STOPPED}`);
 });
+
+test("a per-tab permission denial ends the batch at that step with the user's message", async () => {
+  const DENIED = "The user didn't allow Claude to use this tab (Bank). Ask them, or open a new tab with tab_open.";
+  const { link, calls } = fakeLink((cmd) => { if (cmd === "click") throw new Error(DENIED); return "ok"; });
+  const r = await batch(link, [{ tool: "key", args: { keys: "a" } }, { tool: "click", args: { x: 1, y: 1 } }, { tool: "key", args: { keys: "c" } }]);
+  assert.strictEqual(r.isError, true);
+  const t = texts(r);
+  assert.ok(t.some((x) => x.includes(`[2/3 click] Error: ${DENIED}`)));
+  assert.strictEqual(t.at(-1), "batch stopped at step 2 of 3; 1 later step was not run.");
+  assert.deepStrictEqual(calls.map((c) => c.cmd), ["tab_host", "key", "click"]);
+});
+
+test("time spent waiting for the user's answer counts toward the batch deadline", async () => {
+  const { link } = fakeLink();
+  let clock = 0;
+  const run = async (_l: Forwarder, name: string) => { clock += name === "click" ? 61_000 : 30_000; return { result: { content: [{ type: "text" as const, text: "ok" }] } }; };
+  const r = await runBatch(link, [{ tool: "click", args: { x: 1, y: 1 } }, { tool: "click", args: { x: 1, y: 1 } }, { tool: "tabs_list" }], run, () => clock);
+  assert.strictEqual(r.isError, true);
+  assert.match(texts(r).join("\n"), /\[3\/3 tabs_list\] Error: batch stopped: 120 s limit/);
+});
