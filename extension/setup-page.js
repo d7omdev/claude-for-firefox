@@ -7,16 +7,16 @@ const EXAMPLES = [
   "Open Wikipedia in Firefox and summarise today's featured article.",
   "Look through my open tabs and tell me which shop has the cheapest price for the thing I'm comparing.",
   "Fill in the form on this page with my name, email and address. Show me before you submit anything.",
-  "Take a screenshot of my current tab and tell me what looks wrong with the layout.",
   "Go to my inbox tab and list the emails from this week that need a reply.",
-  "Find the pricing page on this site and put the plans in a simple table.",
 ];
 
 let token = "";
 
+const MASK_SLOT = "CODE";
+
 function render() {
-  const shown = token ? maskCode(token) : "…";
-  for (const el of document.querySelectorAll("[data-show]")) el.textContent = BUILDERS[el.dataset.show](shown);
+  const mask = token ? maskCode(token) : "…";
+  for (const el of document.querySelectorAll("[data-show]")) el.textContent = BUILDERS[el.dataset.show](MASK_SLOT).replace(MASK_SLOT, mask);
   for (const b of document.querySelectorAll("[data-build]")) b.disabled = !token;
 }
 
@@ -37,27 +37,6 @@ async function copyFrom(button) {
   setTimeout(() => { button.textContent = label; button.classList.remove("done"); }, 2500);
 }
 
-function selectTab(tab) {
-  for (const t of document.querySelectorAll(".tab")) {
-    const on = t === tab;
-    t.setAttribute("aria-selected", String(on));
-    t.tabIndex = on ? 0 : -1;
-    $(t.getAttribute("aria-controls")).hidden = !on;
-  }
-  tab.focus();
-}
-
-function wireTabs() {
-  const tabs = [...document.querySelectorAll(".tab")];
-  tabs.forEach((t, i) => {
-    t.addEventListener("click", () => selectTab(t));
-    t.addEventListener("keydown", (e) => {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (step) { e.preventDefault(); selectTab(tabs[(i + step + tabs.length) % tabs.length]); }
-    });
-  });
-}
-
 function renderExamples() {
   for (const text of EXAMPLES) {
     const li = document.createElement("li");
@@ -74,10 +53,10 @@ function renderExamples() {
 }
 
 function view(st) {
-  if (!st) return { state: "waiting", title: "Waiting for Claude…", sub: "Follow the three steps below. This page updates by itself." };
+  if (!st) return { state: "waiting", title: "Waiting for Claude…", sub: "Copy the message below into Claude Code. This page updates by itself." };
   if (!st.enabled) return { state: "paused", title: "Paused", sub: "Claude for Firefox is switched off, so Claude can't reach your browser." };
   if (st.connected) return { state: "connected", title: "Connected ✓", sub: "Claude can now use your Firefox. Try one of the ideas below." };
-  return { state: "waiting", title: "Waiting for Claude…", sub: "Follow the three steps below. This page updates by itself.", err: st.lastError };
+  return { state: "waiting", title: "Waiting for Claude…", sub: "Copy the message below into Claude Code. This page updates by itself.", err: st.lastError };
 }
 
 async function refreshStatus() {
@@ -90,7 +69,6 @@ async function refreshStatus() {
   $("status-err").hidden = !v.err;
   $("resume").hidden = v.state !== "paused";
   $("try").hidden = v.state !== "connected";
-  if (st) $("port").textContent = st.port;
 }
 
 $("resume").addEventListener("click", async () => {
@@ -99,9 +77,17 @@ $("resume").addEventListener("click", async () => {
 });
 
 $("newcode").addEventListener("click", async () => {
-  if (!confirm("Make a new connection code? Claude will stop connecting until you repeat step 2 with the new code.")) return;
+  if (!confirm("Make a new connection code? Claude will stop connecting until you copy the message again with the new code.")) return;
   await browser.runtime.sendMessage({ type: "new-code" });
-  $("newcode-msg").textContent = "New code made. Now repeat step 2.";
+  $("newcode-msg").textContent = "New code made. Now copy the message again.";
+});
+
+$("another").addEventListener("click", () => {
+  const other = $("other");
+  other.classList.add("shown");
+  other.open = true;
+  $("another").hidden = true;
+  other.scrollIntoView({ block: "nearest" });
 });
 
 document.addEventListener("click", (e) => {
@@ -116,7 +102,6 @@ browser.storage.onChanged.addListener((changes, area) => {
 });
 
 (async () => {
-  wireTabs();
   renderExamples();
   ({ token = "" } = await browser.storage.local.get("token"));
   render();
