@@ -4,6 +4,7 @@ import { ONLY_WEB } from "./messages";
 import { textResult, errorResult, zoomResult, type ToolResult, type ZoomData } from "./results";
 import { connectionStatus } from "./status";
 import { openLocal } from "./local-open";
+import { uploadArgs } from "./upload";
 import { runBatch, type Action } from "./batch";
 import type { Forwarder } from "./link";
 
@@ -51,6 +52,7 @@ async function dispatch(link: Forwarder, name: string, args: Record<string, unkn
     if (!url) return { result: errorResult(ONLY_WEB) };
     args = { ...args, url };
   }
+  if (name === "file_upload") args = await uploadArgs(link, args);
   if (expectHost) args = { ...args, _expectHost: expectHost };
   const raw = await link.forward(name, args);
   if (name === "screenshot") return { result: withDialogs(screenshotResult(raw as ScreenshotData), raw), raw };

@@ -161,6 +161,30 @@ export const TOOLS: Tool[] = [
     annotations: hints(true, false, false),
   },
   {
+    name: "read_network_requests", title: "Read network requests",
+    description: `Return the network requests (method, status, type, duration, URL) the tab has made since its current page started loading, oldest first, up to 500 per tab. A new page load starts a fresh log. Only addresses are kept: no headers, no bodies, and addresses are redacted for obvious secrets (token-like query values, user:password@). Requests made by service workers and by the add-on are not listed. 'url_contains' is a plain case-insensitive text match on the redacted address. ${UNTRUSTED}`,
+    inputSchema: obj({
+      url_contains: { type: "string", description: "Only requests whose address contains this text." },
+      type: { type: "string", enum: ["all", "xhr", "document", "script", "image", "other"], description: "'xhr' covers fetch and XMLHttpRequest. Defaults to 'all'." },
+      method: { type: "string", description: "Only this HTTP method, for example POST." },
+      status: { type: "string", description: "A status code like 404, a class like 4xx, or 'failed' for requests that never got a response." },
+      limit: { type: "integer", minimum: 1, maximum: 500, description: "Newest requests to return. Defaults to 100." },
+      clear: { type: "boolean", description: "Forget the requests after reading them. Defaults to false." },
+      tabId: tabIdProp,
+    }),
+    annotations: hints(true, false, false),
+  },
+  {
+    name: "file_upload", title: "Upload files",
+    description: "Put files into a file input on the page, as if the user had picked them, using the input's ref from read_page or find (listed as textbox[file]). Do not click file inputs. Each file must be inside a folder the user approved (Claude for Firefox add-on > Options > Local folders, which must also be switched on in the toolbar popup); anything else is refused. At most 10 files and 25 MB in total, and more than one file only for an input that allows several.",
+    inputSchema: obj({
+      ref: { type: "string", description: "Element ref of the file input." },
+      paths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 10, description: "Full paths of the files to upload." },
+      tabId: tabIdProp,
+    }, ["ref", "paths"]),
+    annotations: hints(false, true, true),
+  },
+  {
     name: "type", title: "Type text",
     description: "Type text into the element with ref, or into the focused element. Refuses password, credit-card and one-time-code fields.",
     inputSchema: obj({ text: { type: "string", description: "Text to type." }, ref: { type: "string", description: "Element ref. Defaults to the focused element." }, tabId: tabIdProp }, ["text"]),

@@ -12,7 +12,7 @@ const MAX_WAIT_S = 60;
 const DEADLINE_MS = 120_000;
 const FORBIDDEN = new Set(["batch", "connection_status"]);
 const IMAGE_TOOLS = new Set(["screenshot", "zoom"]);
-const INPUT_TOOLS = new Set(["click", "type", "key", "form_input", "scroll", "hover", "drag"]);
+const INPUT_TOOLS = new Set(["click", "type", "key", "form_input", "scroll", "hover", "drag", "file_upload"]);
 const MOVES_TAB = new Set(["tab_open", "tab_select", "navigate"]);
 
 function hostOf(url: unknown): string | undefined {

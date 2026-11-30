@@ -78,7 +78,7 @@ test("without a host, tools explain how to get connected", async (t) => {
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
   assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.5.0" });
-  assert.strictEqual((await rpc("tools/list")).result.tools.length, 23);
+  assert.strictEqual((await rpc("tools/list")).result.tools.length, 25);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
   assert.strictEqual(status.connected, false);
@@ -307,4 +307,39 @@ test("console messages are forwarded, and dialogs the add-on answered follow the
   const shot = await rpc("tools/call", { name: "screenshot", arguments: {} });
   assert.strictEqual(shot.result.content[0].type, "image");
   assert.strictEqual(shot.result.content.at(-1).text, dialog);
+});
+
+test("file_upload forwards only local addresses and names, never file bytes or paths; the network log is forwarded", async (t) => {
+  const { env, home } = sandbox(t);
+  const site = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cff-up-")));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(site, "report.pdf"), "SECRET-BYTES");
+  const { seen } = fakeFirefox(t, env, (m) => {
+    if (m.cmd === "local_config") return { ok: true, result: { enabled: true, folders: [site] } };
+    if (m.cmd === "file_upload") return { ok: true, result: "set 1 file on file input" };
+    if (m.cmd === "read_network_requests") return { ok: true, result: "Network for https://a.test/:\n14:02:12.330 GET 200 xhr 84ms https://a.test/api?token=[redacted]" };
+    return { ok: false, error: "unexpected" };
+  });
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+
+  const ok = await rpc("tools/call", { name: "file_upload", arguments: { ref: "r3", paths: [path.join(site, "report.pdf")] } });
+  assert.strictEqual(textOf(ok), "set 1 file on file input");
+  const sent = seen.find((m) => m.cmd === "file_upload")!;
+  assert.deepStrictEqual(Object.keys(sent.args!).sort(), ["files", "ref"]);
+  const files = (sent.args as Record<string, unknown>).files as { url: string; name: string; size: number }[];
+  assert.match(files[0]!.url, /^http:\/\/127\.0\.0\.1:\d+\/local\/[0-9a-f]{32}\/0\/report\.pdf$/);
+  assert.deepStrictEqual([files[0]!.name, files[0]!.size], ["report.pdf", 12]);
+  assert.ok(!JSON.stringify(sent).includes("SECRET-BYTES"));
+  assert.ok(!JSON.stringify(sent).includes(site));
+
+  const outside = await rpc("tools/call", { name: "file_upload", arguments: { ref: "r3", paths: [__filename] } });
+  assert.strictEqual(outside.result.isError, true);
+  assert.match(textOf(outside), /Options/);
+  assert.strictEqual(seen.filter((m) => m.cmd === "file_upload").length, 1, "the refused upload never reached Firefox");
+
+  const net = await rpc("tools/call", { name: "read_network_requests", arguments: { url_contains: "api", status: "2xx", clear: true } });
+  assert.match(textOf(net), /token=\[redacted\]/);
+  assert.deepStrictEqual(seen.find((m) => m.cmd === "read_network_requests")!.args, { url_contains: "api", status: "2xx", clear: true });
 });

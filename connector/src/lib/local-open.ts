@@ -6,13 +6,18 @@ const isDirectory = (p: string): boolean => { try { return fs.statSync(p).isDire
 
 interface LocalInfo { enabled: boolean; folders: unknown; port: number; key: string }
 
-export async function openLocal(link: Forwarder, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function approvedFolders(link: Forwarder): Promise<{ info: LocalInfo; folders: (string | null)[] }> {
   const info = (await link.forward("local_info", {})) as LocalInfo;
   if (!info.enabled) {
     throw new Error("Local folders are switched off. In Firefox, click the Claude for Firefox icon and tick 'Local folders'. Then open the add-on's Options page and list the folders Claude may use.");
   }
   const folders = resolveFolders(info.folders);
   if (!folders.some(Boolean)) throw new Error("No folders are approved yet. In Firefox, open the Claude for Firefox add-on's Options page and list the folders Claude may use under Local folders.");
+  return { info, folders };
+}
+
+export async function openLocal(link: Forwarder, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { info, folders } = await approvedFolders(link);
   if (isDirectory(String(args.path))) throw new Error("path must be a file (for example a .html page), not a folder.");
   let url = localUrl(args.path, folders, info);
   const params = args.params && typeof args.params === "object" ? (args.params as Record<string, unknown>) : {};
