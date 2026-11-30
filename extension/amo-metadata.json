@@ -1,5 +1,5 @@
 {
-  "categories": ["web-development", "other"],
+  "categories": ["web-development"],
   "summary": {
     "en-US": "Let Claude (Claude Code or any MCP app) use your own Firefox: read pages, click, type and take screenshots, with a visible cursor, a Stop button and per-tab permission. Unofficial; not affiliated with Anthropic or Mozilla."
   },
