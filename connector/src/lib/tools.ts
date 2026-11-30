@@ -193,6 +193,23 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({ seconds: { type: "number", minimum: 0, maximum: 10 } }, ["seconds"]),
     annotations: hints(true, false, false, true),
   },
+  {
+    name: "batch", title: "Batch",
+    description: "Run up to 20 tool calls in order in one go, stopping at the first error. Use it when the next steps are predictable (click, type, key Enter, screenshot). At most 4 screenshot or zoom steps and 60 s of wait in total. Steps stay on the starting tab unless a step opens or selects another tab or navigates; input steps stop if the page moves to another domain. Can't contain batch or connection_status.",
+    inputSchema: obj({
+      actions: {
+        type: "array", minItems: 1, maxItems: 20, description: "Steps to run in order.",
+        items: {
+          type: "object", required: ["tool"], additionalProperties: false,
+          properties: {
+            tool: { type: "string", description: "Name of the tool to run." },
+            args: { type: "object", description: "That tool's arguments." },
+          },
+        },
+      },
+    }, ["actions"]),
+    annotations: hints(false, true, true),
+  },
 ];
 export const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
 
@@ -256,6 +273,6 @@ export function checkArgs(tool: Tool, args: unknown): string {
   return "";
 }
 
-// Commands the MCP side may send through the host. wait and open_local never reach the add-on as such;
+// Commands the MCP side may send through the host. tab_host is internal (batch uses it). wait, open_local and batch never reach the add-on as such;
 // open_local asks for local_info and then opens the tab.
-export const FORWARDED_CMDS: ReadonlySet<string> = new Set([...TOOLS.map((t) => t.name).filter((n) => n !== "wait" && n !== "open_local"), "local_info"]);
+export const FORWARDED_CMDS: ReadonlySet<string> = new Set([...TOOLS.map((t) => t.name).filter((n) => n !== "wait" && n !== "open_local" && n !== "batch"), "local_info", "tab_host"]);

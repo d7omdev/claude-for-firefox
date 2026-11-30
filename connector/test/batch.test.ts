@@ -1,0 +1,145 @@
+import test from "node:test";
+import assert from "node:assert";
+import { callTool } from "../src/lib/call";
+import { runBatch } from "../src/lib/batch";
+import { FORWARDED_CMDS, TOOL_MAP } from "../src/lib/tools";
+import type { Forwarder } from "../src/lib/link";
+import type { ToolResult } from "../src/lib/results";
+
+type Call = { cmd: string; args: Record<string, unknown> };
+
+function fakeLink(answer: (cmd: string, args: Record<string, unknown>) => unknown = () => "ok") {
+  const calls: Call[] = [];
+  const link: Forwarder = {
+    async forward(cmd, args) {
+      calls.push({ cmd, args });
+      if (cmd === "tab_host") return { tabId: 1, host: "a.test" };
+      return answer(cmd, args);
+    },
+  };
+  return { link, calls };
+}
+
+const batch = (link: Forwarder, actions: unknown[]) => callTool(link, "batch", { actions });
+const texts = (r: ToolResult) => r.content.flatMap((c) => (c.type === "text" ? [c.text] : []));
+const shot = { data: "IMG", width: 100, height: 50, tabId: 1 };
+
+test("batch is a tool but not a forwarded command; tab_host is forwarded but not a tool", () => {
+  assert.ok(TOOL_MAP.has("batch"));
+  assert.ok(!FORWARDED_CMDS.has("batch"));
+  assert.ok(FORWARDED_CMDS.has("tab_host"));
+  assert.ok(!TOOL_MAP.has("tab_host"));
+});
+
+test("all steps are validated before any runs", async () => {
+  const { link, calls } = fakeLink();
+  const r = await batch(link, [{ tool: "click", args: { x: 1, y: 1 } }, { tool: "click", args: {} }]);
+  assert.strictEqual(r.isError, true);
+  assert.match(texts(r)[0]!, /nothing was run.*step 2 \(click\)/);
+  assert.strictEqual(calls.length, 0);
+});
+
+test("unknown, nested and connection_status steps are refused", async () => {
+  for (const [tool, re] of [["nope", /unknown tool/], ["batch", /can't be used inside/], ["connection_status", /can't be used inside/]] as const) {
+    const { link, calls } = fakeLink();
+    const r = await batch(link, [{ tool: "tabs_list" }, { tool, args: tool === "batch" ? { actions: [{ tool: "tabs_list" }] } : {} }]);
+    assert.strictEqual(r.isError, true);
+    assert.match(texts(r)[0]!, re);
+    assert.strictEqual(calls.length, 0);
+  }
+});
+
+test("step arguments and the batch shape are checked", async () => {
+  const { link } = fakeLink();
+  assert.match(texts(await callTool(link, "batch", { actions: [] }))[0]!, /at least 1/);
+  assert.match(texts(await callTool(link, "batch", { actions: Array(21).fill({ tool: "tabs_list" }) }))[0]!, /at most 20/);
+  assert.match(texts(await callTool(link, "batch", { actions: [{ tool: "tabs_list", extra: 1 }] }))[0]!, /unknown key/);
+  assert.match(texts(await batch(link, [{ tool: "tabs_list", args: { _expectHost: "x" } }]))[0]!, /unknown argument '_expectHost'/);
+});
+
+test("limits: images, total wait", async () => {
+  const { link, calls } = fakeLink();
+  const five = Array(5).fill({ tool: "screenshot" });
+  assert.match(texts(await batch(link, five))[0]!, /at most 4 screenshot or zoom/);
+  const mixed = [{ tool: "screenshot" }, { tool: "screenshot" }, { tool: "zoom", args: { x: 0, y: 0, width: 5, height: 5 } }, { tool: "zoom", args: { x: 0, y: 0, width: 5, height: 5 } }, { tool: "screenshot" }];
+  assert.match(texts(await batch(link, mixed))[0]!, /step 5/);
+  const waits = Array(7).fill({ tool: "wait", args: { seconds: 10 } });
+  assert.match(texts(await batch(link, waits))[0]!, /more than 60 s/);
+  assert.strictEqual(calls.length, 0);
+});
+
+test("stops at the first error and reports skipped steps", async () => {
+  const { link, calls } = fakeLink((cmd) => { if (cmd === "type") throw new Error("no such element"); return "ok"; });
+  const r = await batch(link, [{ tool: "tabs_list" }, { tool: "type", args: { text: "x" } }, { tool: "tabs_list" }, { tool: "tabs_list" }]);
+  assert.strictEqual(r.isError, true);
+  const t = texts(r);
+  assert.deepStrictEqual(t, ["[1/4 tabs_list] ok", "[2/4 type] Error: no such element", "batch stopped at step 2 of 4; 2 later steps were not run."]);
+  assert.deepStrictEqual(calls.map((c) => c.cmd), ["tab_host", "tabs_list", "type"]);
+});
+
+test("success lists each step; images follow their label in order", async () => {
+  const { link } = fakeLink((cmd) => (cmd === "screenshot" ? shot : "ok"));
+  const r = await batch(link, [{ tool: "screenshot" }, { tool: "tabs_list" }, { tool: "screenshot" }]);
+  assert.ok(!r.isError);
+  assert.deepStrictEqual(r.content.map((c) => (c.type === "image" ? "IMAGE" : c.text)), [
+    "[1/3 screenshot] viewport 100x50 CSS px (tabId 1)", "IMAGE",
+    "[2/3 tabs_list] ok",
+    "[3/3 screenshot] viewport 100x50 CSS px (tabId 1)", "IMAGE",
+    "batch done: 3 steps",
+  ]);
+});
+
+test("steps share the starting tab and input steps carry its host", async () => {
+  const { link, calls } = fakeLink();
+  await batch(link, [{ tool: "click", args: { x: 1, y: 2 } }, { tool: "tabs_list" }, { tool: "read_page" }]);
+  assert.deepStrictEqual(calls[1], { cmd: "click", args: { x: 1, y: 2, tabId: 1, _expectHost: "a.test" } });
+  assert.deepStrictEqual(calls[2], { cmd: "tabs_list", args: {} });
+  assert.deepStrictEqual(calls[3], { cmd: "read_page", args: { tabId: 1 } });
+});
+
+test("tab_open, tab_select and navigate move the pin and the expected host", async () => {
+  const { link, calls } = fakeLink((cmd, args) => {
+    if (cmd === "tab_open") return { tabId: 9, url: "https://b.test/x" };
+    if (cmd === "tab_select") return { tabId: args.tabId, url: "https://c.test/" };
+    if (cmd === "navigate") return { tabId: args.tabId, url: "https://d.test/" };
+    return "ok";
+  });
+  await batch(link, [
+    { tool: "tab_open", args: { url: "b.test/x" } },
+    { tool: "click", args: { x: 1, y: 1 } },
+    { tool: "tab_select", args: { tabId: 4 } },
+    { tool: "key", args: { keys: "Enter" } },
+    { tool: "navigate", args: { url: "d.test" } },
+    { tool: "scroll", args: { direction: "down" } },
+  ]);
+  const by = (i: number) => calls[i]!;
+  assert.strictEqual(by(1).args.url, "https://b.test/x");
+  assert.deepStrictEqual([by(2).args.tabId, by(2).args._expectHost], [9, "b.test"]);
+  assert.deepStrictEqual([by(4).args.tabId, by(4).args._expectHost], [4, "c.test"]);
+  assert.deepStrictEqual([by(5).args.tabId, by(5).args.url], [4, "https://d.test/"]);
+  assert.deepStrictEqual([by(6).args.tabId, by(6).args._expectHost], [4, "d.test"]);
+});
+
+test("an explicit other tabId re-pins to that tab's host", async () => {
+  const { link, calls } = fakeLink();
+  const orig = link.forward.bind(link);
+  link.forward = async (cmd, args) => (cmd === "tab_host" && args.tabId === 5 ? (calls.push({ cmd, args }), { tabId: 5, host: "e.test" }) : orig(cmd, args));
+  await batch(link, [{ tool: "click", args: { x: 1, y: 1 } }, { tool: "click", args: { x: 1, y: 1, tabId: 5 } }]);
+  assert.deepStrictEqual(calls.at(-1), { cmd: "click", args: { x: 1, y: 1, tabId: 5, _expectHost: "e.test" } });
+});
+
+test("a step starting after the 120 s deadline fails", async () => {
+  const { link } = fakeLink();
+  let clock = 0;
+  const run = async () => { clock += 70_000; return { result: { content: [{ type: "text" as const, text: "ok" }] } }; };
+  const r = await runBatch(link, [{ tool: "tabs_list" }, { tool: "tabs_list" }, { tool: "tabs_list" }, { tool: "tabs_list" }], run, () => clock);
+  assert.strictEqual(r.isError, true);
+  assert.deepStrictEqual(texts(r).slice(-2), ["[3/4 tabs_list] Error: batch stopped: 120 s limit", "batch stopped at step 3 of 4; 1 later step was not run."]);
+});
+
+test("a tab_host failure runs nothing", async () => {
+  const link: Forwarder = { forward: async () => { throw new Error("Firefox is not connected"); } };
+  const r = await batch(link, [{ tool: "tabs_list" }]);
+  assert.strictEqual(r.isError, true);
+  assert.match(texts(r)[0]!, /Nothing was run.*not connected/);
+});

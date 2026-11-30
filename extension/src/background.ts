@@ -223,7 +223,8 @@ function hostOf(url: string | undefined): string | undefined {
 
 async function content(tabId: number | undefined, cmd: string, args: CmdArgs): Promise<{ tab: browser.tabs.Tab; result: unknown }> {
   const tab = await pageTab(tabId);
-  const expectHost = INPUT_CMDS.has(cmd) ? hostOf(tab.url) : undefined;
+  const pinned = typeof args._expectHost === "string" ? args._expectHost : undefined;
+  const expectHost = INPUT_CMDS.has(cmd) ? pinned ?? hostOf(tab.url) : undefined;
   await ensureContent(tab);
   const sent = expectHost ? { ...args, _expectHost: expectHost } : args;
   const res = (await browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args: sent }, { frameId: 0 })) as PageReply | undefined;
@@ -271,6 +272,11 @@ const commands: Record<string, Command> = {
   async tabs_list() {
     const tabs = await browser.tabs.query({});
     return tabs.map((t) => ({ tabId: t.id, title: t.title, url: t.url, active: t.active, windowId: t.windowId }));
+  },
+
+  async tab_host({ tabId }) {
+    const tab = await resolveTab(tabId);
+    return { tabId: idOf(tab), host: hostOf(tab.url) ?? null };
   },
 
   async tab_open({ url }) {
@@ -370,6 +376,7 @@ for (const c of ["read_page", "get_page_text", "find", "click", "type", "key", "
 function summarize(cmd: string, args: CmdArgs, result: unknown): string {
   const a = { ...args };
   if (typeof a.text === "string") a.text = `(${a.text.length} characters)`; // never store what was typed
+  delete a._expectHost;
   let s = JSON.stringify(a);
   if (s === "{}") s = "";
   if (cmd === "zoom" && result) s += ` → ${(result as { outWidth: number }).outWidth}x${(result as { outHeight: number }).outHeight}`;
@@ -391,7 +398,7 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
     const result = await fn(args);
-    if (cmd !== "local_config") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
+    if (cmd !== "local_config" && cmd !== "tab_host") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
     reply({ ok: true, result });
   } catch (e) {
     const error = (e as Error)?.message || String(e);
