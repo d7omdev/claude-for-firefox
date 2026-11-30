@@ -42,6 +42,23 @@ The install command prints the exact settings for your computer. They look like 
 }
 ```
 
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `connection_status` | Versions of the connector and add-on, and what to fix if they don't match. |
+| `tabs_list`, `tab_open`, `tab_select`, `tab_close`, `navigate` | Find, open, switch, close tabs and load addresses. |
+| `screenshot` | PNG of the visible page. Pixels equal CSS pixels, so coordinates can be used for `click`. |
+| `zoom` | PNG of a region of the visible page (x, y, width, height, optional scale), for small text. |
+| `read_page`, `get_page_text`, `find` | Page structure with element refs, visible text, and element search. |
+| `click`, `hover`, `drag` | Pointer input by ref or x,y. `hover` opens menus; `drag` handles pointer-based and HTML5 drag and drop. |
+| `type`, `key`, `form_input`, `scroll` | Keyboard input, selects and checkboxes, scrolling. Password and payment fields are refused. |
+| `resize_window` | Resize the Firefox window that holds a tab; reports the real window and viewport size. |
+| `open_local` | Open a file from a folder you approved. |
+| `wait` | Wait up to 10 seconds. |
+
+Input tools stop with an error if the tab moves to another site while the cursor is on its way, so nothing lands on a page Claude did not choose.
+
 ## Uninstall
 
 ```
