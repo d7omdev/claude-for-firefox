@@ -1,7 +1,6 @@
-"use strict";
-const $ = (id) => document.getElementById(id);
+import { $, HELPER_HINTS, INSTALL_COMMAND, INSTALL_PROMPT, type BridgeStatus } from "./setup";
 
-const TEXTS = { command: INSTALL_COMMAND, prompt: INSTALL_PROMPT };
+const TEXTS: Record<string, string> = { command: INSTALL_COMMAND, prompt: INSTALL_PROMPT };
 
 const EXAMPLES = [
   "Open Wikipedia in Firefox and summarise today's featured article.",
@@ -10,19 +9,19 @@ const EXAMPLES = [
   "Go to my inbox tab and list the emails from this week that need a reply.",
 ];
 
-function render() {
-  for (const el of document.querySelectorAll("[data-show]")) el.textContent = TEXTS[el.dataset.show];
+function render(): void {
+  for (const el of document.querySelectorAll<HTMLElement>("[data-show]")) el.textContent = TEXTS[el.dataset.show ?? ""] ?? "";
 }
 
-async function copyFrom(button) {
-  const text = button.dataset.build ? TEXTS[button.dataset.build] : button.dataset.text;
+async function copyFrom(button: HTMLButtonElement): Promise<void> {
+  const text = button.dataset.build ? TEXTS[button.dataset.build] ?? "" : button.dataset.text ?? "";
   const label = button.textContent;
   let note = "Copied.";
   try {
     await navigator.clipboard.writeText(text);
-  } catch (e) {
+  } catch {
     const pre = button.previousElementSibling;
-    if (pre) getSelection().selectAllChildren(pre);
+    if (pre) getSelection()?.selectAllChildren(pre);
     note = "Copy didn't work. The text is selected: press Ctrl+C (Cmd+C on Mac).";
   }
   $("live").textContent = note;
@@ -31,7 +30,7 @@ async function copyFrom(button) {
   setTimeout(() => { button.textContent = label; button.classList.remove("done"); }, 2500);
 }
 
-function renderExamples() {
+function renderExamples(): void {
   for (const text of EXAMPLES) {
     const li = document.createElement("li");
     const q = document.createElement("q");
@@ -48,15 +47,17 @@ function renderExamples() {
 
 const WAITING_SUB = "Run the command below in a terminal. This page updates by itself.";
 
-function view(st) {
+interface View { state: "waiting" | "paused" | "connected"; title: string; sub: string; err?: string }
+
+function view(st: BridgeStatus | null): View {
   if (!st) return { state: "waiting", title: "Waiting for Claude…", sub: WAITING_SUB };
   if (!st.enabled) return { state: "paused", title: "Paused", sub: "Claude for Firefox is switched off, so Claude can't reach your browser." };
   if (st.connected) return { state: "connected", title: "Connected ✓", sub: "The helper is running. Restart Claude if you just installed it, then try one of the ideas below." };
-  return { state: "waiting", title: "Waiting for Claude…", sub: WAITING_SUB, err: HELPER_HINTS[st.problem] };
+  return { state: "waiting", title: "Waiting for Claude…", sub: WAITING_SUB, err: st.problem ? HELPER_HINTS[st.problem] : undefined };
 }
 
-async function refreshStatus() {
-  const st = await browser.runtime.sendMessage({ type: "status" }).catch(() => null);
+async function refreshStatus(): Promise<void> {
+  const st: BridgeStatus | null = await browser.runtime.sendMessage({ type: "status" }).catch(() => null);
   const v = view(st);
   document.body.dataset.state = v.state;
   $("status-title").textContent = v.title;
@@ -73,7 +74,7 @@ $("resume").addEventListener("click", async () => {
 });
 
 $("another").addEventListener("click", () => {
-  const other = $("other");
+  const other = $<HTMLDetailsElement>("other");
   other.classList.add("shown");
   other.open = true;
   $("another").hidden = true;
@@ -81,7 +82,7 @@ $("another").addEventListener("click", () => {
 });
 
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-build], button[data-text]");
+  const b = (e.target as Element).closest<HTMLButtonElement>("button[data-build], button[data-text]");
   if (b) copyFrom(b);
 });
 

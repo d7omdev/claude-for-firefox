@@ -1,10 +1,9 @@
-"use strict";
-const $ = (id) => document.getElementById(id);
+import { $, HELPER_HINTS, INSTALL_COMMAND, type AuditEntry, type BridgeStatus } from "./setup";
 
-function showStatus(st) {
+function showStatus(st: BridgeStatus | null): void {
   const hero = $("hero");
   if (!st) { hero.dataset.state = "off"; $("status").textContent = "Not responding"; $("detail").textContent = ""; return; }
-  $("enabled").checked = st.enabled;
+  $<HTMLInputElement>("enabled").checked = st.enabled;
   if (!st.enabled) { hero.dataset.state = "off"; $("status").textContent = "Paused"; $("detail").textContent = "Switch on to let Claude in"; }
   else if (st.connected) { hero.dataset.state = "connected"; $("status").textContent = "Connected"; $("detail").textContent = "Claude can use this Firefox"; }
   else { hero.dataset.state = "waiting"; $("status").textContent = "Not connected"; $("detail").textContent = "Open Setup & help to install the helper"; }
@@ -13,7 +12,7 @@ function showStatus(st) {
   $("err").hidden = !err;
 }
 
-function auditItem(e) {
+function auditItem(e: AuditEntry): HTMLLIElement {
   const li = document.createElement("li");
   const t = document.createElement("span"); t.className = "t"; t.textContent = `${new Date(e.time).toLocaleTimeString()} `;
   const c = document.createElement("span"); c.className = "c"; c.textContent = `${e.cmd} `;
@@ -22,12 +21,12 @@ function auditItem(e) {
   return li;
 }
 
-async function refresh() {
+async function refresh(): Promise<void> {
   showStatus(await browser.runtime.sendMessage({ type: "status" }).catch(() => null));
 
   const { localEnabled = false, localFolders = [], audit = [] } =
-    await browser.storage.local.get(["localEnabled", "localFolders", "audit"]);
-  $("localEnabled").checked = !!localEnabled;
+    (await browser.storage.local.get(["localEnabled", "localFolders", "audit"])) as { localEnabled?: boolean; localFolders?: string[]; audit?: AuditEntry[] };
+  $<HTMLInputElement>("localEnabled").checked = !!localEnabled;
   $("localInfo").textContent = localFolders.length ? `${localFolders.length} approved` : "none approved yet";
 
   const ol = $("audit");
@@ -36,17 +35,17 @@ async function refresh() {
 }
 
 $("enabled").addEventListener("change", async (ev) => {
-  await browser.storage.local.set({ enabled: ev.target.checked });
+  await browser.storage.local.set({ enabled: (ev.target as HTMLInputElement).checked });
   setTimeout(refresh, 300);
 });
 $("localEnabled").addEventListener("change", async (ev) => {
-  await browser.storage.local.set({ localEnabled: ev.target.checked });
+  await browser.storage.local.set({ localEnabled: (ev.target as HTMLInputElement).checked });
   setTimeout(refresh, 200);
 });
 $("copy").addEventListener("click", async () => {
-  let note;
+  let note: string;
   try { await navigator.clipboard.writeText(INSTALL_COMMAND); note = "Copied. Paste it into a terminal."; }
-  catch (e) { note = "Copy failed. Use Setup & help."; }
+  catch { note = "Copy failed. Use Setup & help."; }
   $("copied").textContent = note;
   setTimeout(() => { $("copied").textContent = ""; }, 3000);
 });

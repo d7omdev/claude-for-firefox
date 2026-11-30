@@ -9,8 +9,8 @@
     "lint": "web-ext lint --source-dir build"
   },
   "devDependencies": {
-    "@types/bun": "latest",
-    "@types/firefox-webext-browser": "^143.0.0",
+    "@types/bun": "^1.4.5",
+    "@types/firefox-webext-browser": "^143.0.1",
     "typescript": "^5.9.0",
     "web-ext": "^8.0.0"
   }
