@@ -125,4 +125,4 @@ bun run check      # typecheck, build, tests, web-ext lint
 
 ## License
 
-MIT.
+[MIT](LICENSE).
