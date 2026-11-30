@@ -231,11 +231,12 @@
     if (bar && bar.isConnected) return bar;
     mount();
     bar = make(root!, "div", {
-      position: "fixed", left: "50%", bottom: "18px", transform: "translateX(-50%)", display: "none", "align-items": "center", gap: "10px",
-      padding: "6px 6px 6px 14px", "border-radius": "999px", "pointer-events": "auto", "user-select": "none",
+      position: "fixed", left: "50%", bottom: "0", transform: "translateX(-50%)", display: "none", "align-items": "center", gap: "10px",
+      padding: "8px 8px 8px 12px", "border-radius": "14px 14px 0 0", "border-bottom": "none", "pointer-events": "auto", "user-select": "none",
       font: "500 13px/1 system-ui,sans-serif", "white-space": "nowrap", "box-sizing": "border-box", "max-width": "calc(100vw - 24px)",
     });
-    barDot = make(bar, "span", { width: "8px", height: "8px", "border-radius": "50%", flex: "none" });
+    barDot = make(bar, "span", { width: "16px", height: "16px", display: "flex", flex: "none" });
+    svgIcon(barDot, [16, 16], "0 0 24 24", { d: CLAUDE_MARK, fill: ORANGE });
     barLabel = make(bar, "span", {});
     barButton = make(bar, "button", {
       all: "unset", cursor: "pointer", padding: "7px 14px", "border-radius": "999px", color: "#fff",
@@ -282,10 +283,11 @@
     const night = dark.matches;
     css(el, {
       display: "flex", background: night ? "#1f1d1b" : "#fffaf5", color: night ? "#f3efe9" : "#2a2118",
-      border: `1.5px solid ${ORANGE}`, "box-shadow": night ? "0 6px 20px rgba(0,0,0,.55)" : "0 6px 20px rgba(60,35,20,.25)",
+      border: `1.5px solid ${ORANGE}`, "border-bottom": "none",
+      "box-shadow": night ? "0 -6px 20px rgba(0,0,0,.5)" : "0 -6px 20px rgba(60,35,20,.18)",
       visibility: performance.now() < hiddenUntil ? "hidden" : "visible",
     });
-    css(barDot, { background: mode === "stopped" ? "#d03b30" : ORANGE });
+    barDot.querySelector("path")?.setAttribute("fill", mode === "stopped" ? "#d03b30" : ORANGE);
     barLabel.textContent = mode === "stopped" ? "Stopped" : mode === "ask" ? "Claude wants to use this tab" : "Claude is using this tab";
     barButton.textContent = mode === "stopped" ? "Resume" : mode === "ask" ? "Allow" : "Stop";
     barDeny.textContent = "Don't allow";
