@@ -6,6 +6,12 @@ export interface SchemaProp {
   enum?: string[];
   minimum?: number;
   maximum?: number;
+  items?: SchemaProp;
+  minItems?: number;
+  maxItems?: number;
+  properties?: Record<string, SchemaProp>;
+  required?: string[];
+  additionalProperties?: false;
 }
 
 export interface Tool {
@@ -94,6 +100,55 @@ export const TOOLS: Tool[] = [
     annotations: hints(false, true, true),
   },
   {
+    name: "hover", title: "Hover",
+    description: "Move the pointer onto an element by ref (scrolled into view first) or onto viewport coordinates x,y in CSS pixels, so hover menus and tooltips can open. Uses synthetic events: CSS :hover styles do not apply, so a screenshot shows only what the page's own scripts reveal. Waits about 300 ms for menus to render.",
+    inputSchema: obj({
+      ref: { type: "string", description: "Element ref from read_page or find, for example r12." },
+      x: { type: "number", description: "Viewport x in CSS pixels. Use together with y instead of ref." },
+      y: { type: "number", description: "Viewport y in CSS pixels." },
+      tabId: tabIdProp,
+    }),
+    annotations: hints(false, false, false),
+  },
+  {
+    name: "drag", title: "Drag",
+    description: "Press on one element or point and drag to another, for sorting lists, moving cards, sliders and drop zones. Give each end as a ref or as x,y viewport coordinates. Works with pointer-based and HTML5 drag-and-drop on the top page only (not across iframes). Uses synthetic events, which some sites ignore.",
+    inputSchema: obj({
+      from_ref: { type: "string", description: "Ref of the element to drag." },
+      from_x: { type: "number", description: "Start x in CSS pixels. Use together with from_y instead of from_ref." },
+      from_y: { type: "number", description: "Start y in CSS pixels." },
+      to_ref: { type: "string", description: "Ref of the element to drop on." },
+      to_x: { type: "number", description: "End x in CSS pixels. Use together with to_y instead of to_ref." },
+      to_y: { type: "number", description: "End y in CSS pixels." },
+      steps: { type: "integer", minimum: 2, maximum: 30, description: "Intermediate pointer moves. Defaults to 10." },
+      tabId: tabIdProp,
+    }),
+    annotations: hints(false, true, true),
+  },
+  {
+    name: "zoom", title: "Zoom screenshot",
+    description: "Capture a region of the visible part of a tab as a PNG, for reading small text or checking detail. The region is in viewport CSS pixels, the same space as screenshot. Coordinates for click still come from screenshot, not from the zoomed image. Capturing a background tab makes it the active tab first.",
+    inputSchema: obj({
+      x: { type: "number", minimum: 0, description: "Left edge of the region, in viewport CSS pixels." },
+      y: { type: "number", minimum: 0, description: "Top edge of the region." },
+      width: { type: "number", minimum: 1, description: "Region width in CSS pixels." },
+      height: { type: "number", minimum: 1, description: "Region height in CSS pixels." },
+      scale: { type: "number", minimum: 0.1, maximum: 4, description: "Output pixels per CSS pixel. Defaults to the screen's device pixel ratio. The long side is capped at 1568 px." },
+      tabId: tabIdProp,
+    }, ["x", "y", "width", "height"]),
+    annotations: hints(true, false, false),
+  },
+  {
+    name: "resize_window", title: "Resize window",
+    description: "Resize the user's Firefox window that holds a tab, then report the actual window and viewport size. Use only when a task needs a specific viewport, and tell the user you did. The result includes the previous size so it can be put back. Window managers may ignore the request; the result says so.",
+    inputSchema: obj({
+      width: { type: "integer", minimum: 300, maximum: 7680, description: "Window width in pixels." },
+      height: { type: "integer", minimum: 300, maximum: 4320, description: "Window height in pixels." },
+      tabId: tabIdProp,
+    }, ["width", "height"]),
+    annotations: hints(false, false, false),
+  },
+  {
     name: "type", title: "Type text",
     description: "Type text into the element with ref, or into the focused element. Refuses password, credit-card and one-time-code fields.",
     inputSchema: obj({ text: { type: "string", description: "Text to type." }, ref: { type: "string", description: "Element ref. Defaults to the focused element." }, tabId: tabIdProp }, ["text"]),
@@ -141,33 +196,62 @@ export const TOOLS: Tool[] = [
 ];
 export const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+
 function typeOk(v: unknown, t: string): boolean {
   switch (t) {
     case "string": return typeof v === "string";
     case "boolean": return typeof v === "boolean";
     case "number": return typeof v === "number" && Number.isFinite(v);
     case "integer": return Number.isInteger(v);
+    case "array": return Array.isArray(v);
+    case "object": return isPlainObject(v);
     default: return true;
   }
 }
 
+function checkValue(v: unknown, s: SchemaProp, name: string): string {
+  const types = Array.isArray(s.type) ? s.type : [s.type];
+  if (!types.some((t) => typeOk(v, t))) return `'${name}' must be ${types.join(" or ")}`;
+  if (s.enum && !s.enum.includes(v as string)) return `'${name}' must be one of: ${s.enum.join(", ")}`;
+  if (s.minimum !== undefined && (v as number) < s.minimum) return `'${name}' must be at least ${s.minimum}`;
+  if (s.maximum !== undefined && (v as number) > s.maximum) return `'${name}' must be at most ${s.maximum}`;
+  if (Array.isArray(v)) {
+    if (s.minItems !== undefined && v.length < s.minItems) return `'${name}' needs at least ${s.minItems} items`;
+    if (s.maxItems !== undefined && v.length > s.maxItems) return `'${name}' allows at most ${s.maxItems} items`;
+    if (s.items) for (const [i, item] of v.entries()) { const p = checkValue(item, s.items, `${name}[${i}]`); if (p) return p; }
+  } else if (isPlainObject(v) && s.properties) {
+    for (const r of s.required ?? []) if (v[r] === undefined) return `'${name}.${r}' is required`;
+    for (const [k, item] of Object.entries(v)) {
+      const sub = s.properties[k];
+      if (!sub) { if (s.additionalProperties === false) return `unknown key '${name}.${k}'`; continue; }
+      const p = checkValue(item, sub, `${name}.${k}`);
+      if (p) return p;
+    }
+  }
+  return "";
+}
+
+// Each target is a ref, or both coordinates.
+const TARGETS: Record<string, [string, string, string][]> = {
+  click: [["ref", "x", "y"]],
+  hover: [["ref", "x", "y"]],
+  drag: [["from_ref", "from_x", "from_y"], ["to_ref", "to_x", "to_y"]],
+};
+
 // Returns an error message, or "" when the arguments match the tool's schema.
 export function checkArgs(tool: Tool, args: unknown): string {
-  if (args === null || typeof args !== "object" || Array.isArray(args)) return "arguments must be an object";
-  const given = args as Record<string, unknown>;
+  if (!isPlainObject(args)) return "arguments must be an object";
   const { properties, required } = tool.inputSchema;
-  for (const r of required) if (given[r] === undefined) return `'${r}' is required`;
-  for (const [k, v] of Object.entries(given)) {
+  for (const r of required) if (args[r] === undefined) return `'${r}' is required`;
+  for (const [k, v] of Object.entries(args)) {
     const s = properties[k];
     if (!s) return `unknown argument '${k}'. Allowed: ${Object.keys(properties).join(", ") || "none"}`;
-    const types = Array.isArray(s.type) ? s.type : [s.type];
-    if (!types.some((t) => typeOk(v, t))) return `'${k}' must be ${types.join(" or ")}`;
-    if (s.enum && !s.enum.includes(v as string)) return `'${k}' must be one of: ${s.enum.join(", ")}`;
-    if (s.minimum !== undefined && (v as number) < s.minimum) return `'${k}' must be at least ${s.minimum}`;
-    if (s.maximum !== undefined && (v as number) > s.maximum) return `'${k}' must be at most ${s.maximum}`;
+    const p = checkValue(v, s, k);
+    if (p) return p;
   }
-  if (tool.name === "click" && given.ref === undefined && (given.x === undefined || given.y === undefined)) {
-    return "pass either 'ref', or both 'x' and 'y'";
+  for (const [ref, x, y] of TARGETS[tool.name] ?? []) {
+    if (args[ref] === undefined && (args[x] === undefined || args[y] === undefined)) return `pass either '${ref}', or both '${x}' and '${y}'`;
   }
   return "";
 }

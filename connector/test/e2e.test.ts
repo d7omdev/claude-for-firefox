@@ -35,7 +35,7 @@ function fakeFirefox(t: TestContext, env: NodeJS.ProcessEnv, answer: Answer) {
     const body = answer(msg);
     if (body) host.stdin.write(encode({ id: msg.id, ...body }));
   }));
-  host.stdin.write(encode({ type: "hello", version: "1.2.0" }));
+  host.stdin.write(encode({ type: "hello", version: "1.3.0" }));
   t.after(() => host.kill());
   return { host, seen };
 }
@@ -77,8 +77,8 @@ test("without a host, tools explain how to get connected", async (t) => {
   const { env } = sandbox(t);
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
-  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.2.0" });
-  assert.strictEqual((await rpc("tools/list")).result.tools.length, 17);
+  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.3.0" });
+  assert.strictEqual((await rpc("tools/list")).result.tools.length, 21);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
   assert.strictEqual(status.connected, false);
@@ -112,7 +112,7 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
   assert.match(textOf(failing), /no tab_close/);
 
   const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
-  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.2.0", connected: true, addon_version: "1.2.0", addon_up_to_date: true, advice: undefined });
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.3.0", connected: true, addon_version: "1.3.0", addon_up_to_date: true, advice: undefined });
 });
 
 test("host exits and removes its socket when Firefox closes stdin", async (t) => {
@@ -249,4 +249,31 @@ test("install restarts a running host", async (t) => {
   assert.strictEqual(await new Promise((r) => install.once("exit", r)), 0);
   assert.strictEqual(await exited, 0);
   assert.match(out, /reconnects by itself/);
+});
+
+test("pointer tools are forwarded with their arguments and zoom comes back as an image", async (t) => {
+  const { env, home } = sandbox(t);
+  const { seen } = fakeFirefox(t, env, (m) => {
+    if (m.cmd === "zoom") return { ok: true, result: { data: "iVBORw0KGgo=", region: { x: 10, y: 20, width: 100, height: 50 }, outWidth: 200, outHeight: 100, tabId: 3 } };
+    return { ok: true, result: `did ${m.cmd}` };
+  });
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+
+  assert.strictEqual(textOf(await rpc("tools/call", { name: "hover", arguments: { ref: "r4" } })), "did hover");
+  await rpc("tools/call", { name: "drag", arguments: { from_x: 1, from_y: 2, to_ref: "r9", steps: 4 } });
+  await rpc("tools/call", { name: "resize_window", arguments: { width: 800, height: 600 } });
+  const zoom = await rpc("tools/call", { name: "zoom", arguments: { x: 10, y: 20, width: 100, height: 50, scale: 2 } });
+  assert.deepStrictEqual(zoom.result.content[0], { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" });
+  assert.match(zoom.result.content[1].text, /^zoom of 100x50 at 10,20 → 200x100 PNG \(tabId 3\)$/);
+
+  const bad = await rpc("tools/call", { name: "drag", arguments: { from_x: 1, from_y: 2 } });
+  assert.strictEqual(bad.result.isError, true);
+  assert.deepStrictEqual(seen.map((m) => [m.cmd, m.args]), [
+    ["hover", { ref: "r4" }],
+    ["drag", { from_x: 1, from_y: 2, to_ref: "r9", steps: 4 }],
+    ["resize_window", { width: 800, height: 600 }],
+    ["zoom", { x: 10, y: 20, width: 100, height: 50, scale: 2 }],
+  ]);
 });

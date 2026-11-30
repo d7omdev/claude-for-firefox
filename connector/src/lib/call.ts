@@ -1,7 +1,7 @@
 import { TOOLS, TOOL_MAP, checkArgs } from "./tools";
 import { normalizeWebUrl, sleep } from "./util";
 import { ONLY_WEB } from "./messages";
-import { textResult, errorResult, type ToolResult } from "./results";
+import { textResult, errorResult, zoomResult, type ToolResult, type ZoomData } from "./results";
 import { connectionStatus } from "./status";
 import { openLocal } from "./local-open";
 import type { Forwarder } from "./link";
@@ -38,7 +38,9 @@ export async function callTool(link: Forwarder, name: string, args: Record<strin
       args = { ...args, url };
     }
     const result = await link.forward(name, args);
-    return name === "screenshot" ? screenshotResult(result as ScreenshotData) : textResult(result);
+    if (name === "screenshot") return screenshotResult(result as ScreenshotData);
+    if (name === "zoom") return zoomResult(result as ZoomData);
+    return textResult(result);
   } catch (e) {
     return errorResult((e as Error).message || String(e));
   }
