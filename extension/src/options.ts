@@ -1,4 +1,5 @@
 import { $ } from "./setup";
+import { isDialogMode } from "./lib/dialog";
 
 const flash = (id: string, text: string, ms = 2500): void => { $(id).textContent = text; setTimeout(() => { $(id).textContent = ""; }, ms); };
 
@@ -35,3 +36,10 @@ $("saveLocal").addEventListener("click", async () => {
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.localEnabled) { enabledBox.checked = !!changes.localEnabled.newValue; showFolders(); }
 });
+
+const modeInputs = document.querySelectorAll<HTMLInputElement>("input[name=dialogMode]");
+browser.storage.local.get("dialogMode").then(({ dialogMode }) => {
+  const mode = isDialogMode(dialogMode) ? dialogMode : "accept";
+  for (const input of modeInputs) input.checked = input.value === mode;
+});
+for (const input of modeInputs) input.addEventListener("change", () => { if (input.checked) browser.storage.local.set({ dialogMode: input.value }); });

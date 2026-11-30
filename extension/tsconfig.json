@@ -4,8 +4,8 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["firefox-webext-browser"],
+    "types": ["firefox-webext-browser", "bun"],
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

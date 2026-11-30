@@ -3,7 +3,7 @@
   if (window.__claudeBridgeLoaded) return;
   window.__claudeBridgeLoaded = true;
   const overlay: ClaudeOverlay = window.__claudeOverlay || {
-    wake() {}, glide() {}, ripple() {}, flashRegion() {}, hideForScreenshot() {},
+    wake() {}, glide() {}, ripple() {}, flashRegion() {}, toast() {}, hideForScreenshot() {},
     async drag(_from, _to, steps, hooks) { await hooks.begin(); for (let i = 1; i <= steps; i++) await hooks.step(i, 0, 0); },
   };
 
@@ -623,6 +623,7 @@
       return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scrollX, scrollY };
     },
     flash_region: (a: { x: number; y: number; width: number; height: number }) => { try { overlay.flashRegion(a); } catch { /* cosmetic only */ } return true; },
+    toast: (a: { text: string }) => { try { overlay.toast(a.text); } catch { /* cosmetic only */ } return true; },
     read_page, get_page_text, find,
     click: (a: ClickArgs) => act("click", click, a, resolveTarget(a), { rippleAt: true }),
     hover: (a: Target & Guarded) => { const t = resolveTarget(a); return act("hover", () => hover(t), a, t); },

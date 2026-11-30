@@ -21,6 +21,10 @@
   textarea { width: 100%; margin-top: 10px; resize: vertical; }
   .toggle { display: flex; gap: 12px; align-items: center; font-weight: 600; cursor: pointer; }
   .toggle .switch { cursor: pointer; }
+  .choices { display: grid; gap: 8px; margin: 12px 0 4px; }
+  .choice { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+  .choice input { accent-color: var(--accent-strong); }
+  .choice small { display: block; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -39,6 +43,16 @@
       <textarea id="localFolders" rows="4" spellcheck="false" placeholder="/home/you/my-site" aria-label="Approved folders, one full path per line"></textarea>
       <div class="row"><button class="btn primary" id="saveLocal" type="button">Save folders</button><span class="msg" id="localmsg" role="status"></span></div>
       <p>Only add folders you trust.</p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="dialogs-title">
+    <h2 id="dialogs-title">Pop-up dialogs</h2>
+    <p>Pages sometimes ask a question in a small box, such as "Delete this item?". While Claude is working in a tab, Claude for Firefox can answer for it, so Claude doesn't get stuck. Claude is told what was answered, and you see a short note on the page. In tabs Claude hasn't used for two minutes, you always get the box.</p>
+    <div class="choices" role="radiogroup" aria-labelledby="dialogs-title">
+      <label class="choice"><input type="radio" name="dialogMode" value="accept"><span>Answer OK<small>Confirms and continues.</small></span></label>
+      <label class="choice"><input type="radio" name="dialogMode" value="dismiss"><span>Answer Cancel<small>Says no and stays put.</small></span></label>
+      <label class="choice"><input type="radio" name="dialogMode" value="off"><span>Show them to me<small>Claude waits until you answer.</small></span></label>
     </div>
   </section>
 </main>

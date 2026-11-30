@@ -1,5 +1,6 @@
 /* Claude for Firefox: background page. Talks to the local helper through native messaging and runs its commands. */
 import type { AuditEntry, BridgeStatus, HostProblem } from "./setup";
+import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
 
 const HOST_NAME = "claude_for_firefox";
 const AUDIT_MAX = 300;
@@ -13,6 +14,7 @@ let backoff = 1000;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let problem: HostProblem = "";
 let lastError = "";
+let dialogMode: DialogMode = "accept";
 
 // ---------------- badge / status ----------------
 function setBadge(): void {
@@ -122,16 +124,66 @@ function onHostGone(p: browser.runtime.Port): void {
 async function loadSettings(): Promise<void> {
   const st = await browser.storage.local.get("enabled");
   enabled = st.enabled !== undefined ? !!st.enabled : true;
+  const { dialogMode: mode } = await browser.storage.local.get("dialogMode");
+  dialogMode = isDialogMode(mode) ? mode : "accept";
   browser.storage.local.remove(["token", "port"]).catch(() => {});
 }
 
 browser.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== "local" || !("enabled" in changes)) return;
+  if (area !== "local" || !("enabled" in changes || "dialogMode" in changes)) return;
   await loadSettings();
+  if (!("enabled" in changes)) return;
+  await syncHooks();
   disconnect();
   backoff = 1000;
   if (enabled) connect();
 });
+
+// ---------------- page hooks (console and dialogs) ----------------
+// Registered only while the add-on is on, so a switched-off add-on leaves every new page's console untouched.
+let hooksRegistration: browser.contentScripts.RegisteredContentScript | null = null;
+
+async function syncHooks(): Promise<void> {
+  if (enabled && !hooksRegistration) {
+    hooksRegistration = await browser.contentScripts.register({
+      matches: ["<all_urls>"], js: [{ file: "hooks.js" }], runAt: "document_start", allFrames: true, matchAboutBlank: true,
+    });
+  } else if (!enabled && hooksRegistration) {
+    const r = hooksRegistration;
+    hooksRegistration = null;
+    await r.unregister();
+  }
+}
+
+const agentActive = new Map<number, number>();
+const dialogQueue = new Map<number, string[]>();
+
+function dialogState(tabId: number): { until: number; mode: DialogMode } {
+  return { until: agentActive.get(tabId) ?? 0, mode: dialogMode };
+}
+
+// Tells every frame of the tab that Claude is driving it, so their dialogs can be answered.
+function markActive(tabId: number): void {
+  agentActive.set(tabId, Date.now() + ACTIVE_WINDOW_MS);
+  browser.tabs.sendMessage(tabId, { __claudeHooks: true, cmd: "dialogs_until", args: dialogState(tabId) }).catch(() => {});
+}
+
+function queueDialog(tabId: number, r: DialogReport): void {
+  const list = [...(dialogQueue.get(tabId) ?? []), dialogLine(r)].slice(-QUEUE_MAX);
+  dialogQueue.set(tabId, list);
+  browser.tabs.sendMessage(tabId, { __claude: true, cmd: "toast", args: { text: `Claude answered: ${r.kind} → ${r.label}` } }, { frameId: 0 }).catch(() => {});
+}
+
+function withDialogs(tabId: number | undefined, result: unknown): unknown {
+  const lines = tabId === undefined ? undefined : dialogQueue.get(tabId);
+  if (tabId === undefined || !lines?.length) return result;
+  dialogQueue.delete(tabId);
+  if (typeof result === "string") return `${result}\n${lines.join("\n")}`;
+  if (result && typeof result === "object" && !Array.isArray(result)) return { ...result, dialogs: lines };
+  return result;
+}
+
+browser.tabs.onRemoved.addListener((id) => { agentActive.delete(id); dialogQueue.delete(id); });
 
 // ---------------- audit log ----------------
 let auditChain: Promise<void> = Promise.resolve();
@@ -203,6 +255,12 @@ async function pageTab(tabId?: number): Promise<browser.tabs.Tab> {
   const tab = await resolveTab(tabId);
   if (isPrivileged(tab.url)) throw new Error(`Refusing to act on privileged page: ${tab.url}`);
   return tab;
+}
+
+async function ensureHooks(tab: browser.tabs.Tab): Promise<void> {
+  const id = idOf(tab);
+  const [loaded] = await browser.tabs.executeScript(id, { code: "!!window.__claudeHooksLoaded", runAt: "document_start" }).catch(() => [true]);
+  if (!loaded) await browser.tabs.executeScript(id, { file: "hooks.js", runAt: "document_start" }).catch(() => {});
 }
 
 async function ensureContent(tab: browser.tabs.Tab): Promise<void> {
@@ -283,6 +341,7 @@ const commands: Record<string, Command> = {
     const safe = webUrlOrThrow(url);
     const t = await browser.tabs.create({ url: safe, active: true });
     const id = idOf(t);
+    markActive(id);
     await browser.windows.update(t.windowId!, { focused: true }).catch(() => {});
     const timedOut = await waitForComplete(id);
     const now = await browser.tabs.get(id);
@@ -310,7 +369,7 @@ const commands: Record<string, Command> = {
     else await browser.tabs.update(id, { url: webUrlOrThrow(target) });
     const timedOut = await wait;
     const now = await browser.tabs.get(id);
-    return { tabId: now.id, url: now.url, title: now.title, ...(timedOut ? { note: "load not complete after 15 s" } : {}) };
+    return { tabId: now.id, url: now.url, title: now.title, ...(timedOut ? { note: "load not complete after 15 s. If Firefox is asking 'Leave page?', the user has unsaved changes there; ask them." } : {}) };
   },
 
   async screenshot({ tabId }) {
@@ -361,6 +420,14 @@ const commands: Record<string, Command> = {
     };
   },
 
+  async read_console_messages({ tabId, ...query }) {
+    const tab = await pageTab(tabId);
+    await ensureHooks(tab);
+    const text = await browser.tabs.sendMessage(idOf(tab), { __claudeHooks: true, cmd: "console_read", args: query }, { frameId: 0 }) as string | undefined;
+    if (typeof text !== "string") throw new Error("Console capture is not running on this page. Reload the tab and try again.");
+    return text;
+  },
+
   // Local folders: off unless the user turns them on, and only the folders the user typed into Options.
   async local_config() {
     const { localEnabled = false, localFolders = [] } = (await browser.storage.local.get(["localEnabled", "localFolders"])) as { localEnabled?: boolean; localFolders?: string[] };
@@ -384,20 +451,24 @@ function summarize(cmd: string, args: CmdArgs, result: unknown): string {
   return s.slice(0, 200);
 }
 
+const NO_TAB_CMDS: ReadonlySet<string> = new Set(["tabs_list", "tab_host", "local_config", "tab_open", "tab_close"]);
+
 async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): Promise<void> {
   const { id, cmd, args = {} } = msg;
   const replyPort = port;
   const reply = (body: { ok: true; result: unknown } | { ok: false; error: string }): void => { if (replyPort && port === replyPort) replyPort.postMessage({ id, ...body }); };
   if (!enabled) { reply({ ok: false, error: "Claude for Firefox is switched off in Firefox." }); return; }
   let url = "";
+  let t: browser.tabs.Tab | null = null;
   try {
-    const t = await resolveTab(args.tabId).catch(() => null);
+    t = await resolveTab(args.tabId).catch(() => null);
     url = (t && t.url) || "";
   } catch { /* ignore */ }
+  if (t?.id !== undefined && !NO_TAB_CMDS.has(cmd)) markActive(t.id);
   try {
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
-    const result = await fn(args);
+    const result = withDialogs(t?.id ?? (args.tabId as number | undefined), await fn(args));
     if (cmd !== "local_config" && cmd !== "tab_host") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
     reply({ ok: true, result });
   } catch (e) {
@@ -408,8 +479,19 @@ async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): 
 }
 
 // ---------------- popup messaging ----------------
-browser.runtime.onMessage.addListener((msg: { type?: string } | undefined) => {
+interface HookMessage { type?: string; kind?: unknown; message?: unknown; label?: unknown }
+const isKind = (v: unknown): v is DialogKind => v === "alert" || v === "confirm" || v === "prompt";
+
+browser.runtime.onMessage.addListener((msg: HookMessage | undefined, sender: browser.runtime.MessageSender) => {
   if (!msg) return undefined;
+  const tabId = sender.tab?.id;
+  if (msg.type === "dialogs_query") return Promise.resolve(tabId === undefined || !enabled ? { until: 0, mode: dialogMode } : dialogState(tabId));
+  if (msg.type === "dialog") {
+    if (tabId !== undefined && isKind(msg.kind) && typeof msg.message === "string" && typeof msg.label === "string") {
+      queueDialog(tabId, { kind: msg.kind, message: msg.message.slice(0, MESSAGE_MAX), label: msg.label.slice(0, 120) });
+    }
+    return undefined;
+  }
   if (msg.type === "status") return Promise.resolve(currentStatus());
   if (msg.type === "retry") {
     if (enabled && !port) { backoff = 1000; connect(); }
@@ -426,6 +508,7 @@ browser.runtime.onInstalled.addListener(({ reason }) => {
 // ---------------- start ----------------
 (async () => {
   await loadSettings();
+  await syncHooks().catch(() => {});
   setBadge();
   connect();
 })();

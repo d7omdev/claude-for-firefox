@@ -1,11 +1,12 @@
 {
   "name": "claude-for-firefox-addon",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "scripts": {
     "build": "bun scripts/build.ts",
     "dev": "bun scripts/build.ts --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test test",
     "lint": "web-ext lint --source-dir build"
   },
   "devDependencies": {

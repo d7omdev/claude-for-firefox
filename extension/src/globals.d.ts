@@ -11,6 +11,7 @@ interface ClaudeOverlay {
   ripple(x: number, y: number): void;
   drag(from: Point, to: Point, steps: number, hooks: DragHooks): Promise<void>;
   flashRegion(r: { x: number; y: number; width: number; height: number }): void;
+  toast(text: string): void;
   hideForScreenshot(): Promise<void> | void;
 }
 
@@ -19,4 +20,12 @@ interface Window {
   __claudeBridgeLoaded?: boolean;
   /** Set by overlay.ts, which is injected before content.ts. */
   __claudeOverlay?: ClaudeOverlay;
+  /** Set by hooks.ts, which is registered at document_start and may also be injected late. */
+  __claudeHooksLoaded?: boolean;
+  /** Firefox only: the page's own window object, without Xray wrappers. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  wrappedJSObject: any;
 }
+
+/** Firefox content-script global: defines a function on a page object so page code can call it. */
+declare function exportFunction<T extends (...args: never[]) => unknown>(fn: T, target: object, options?: { defineAs?: string }): T;

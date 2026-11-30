@@ -195,6 +195,20 @@
     if (fade) fade.onfinish = () => box.remove(); else box.remove();
   }
 
+  // textContent only: the text can come from the page.
+  function toast(text: string): void {
+    wake();
+    const box = make(mount(), "div", {
+      position: "fixed", right: "16px", bottom: "16px", "max-width": "320px", padding: "8px 12px", "border-radius": "10px",
+      background: "#141414", color: "#fff", font: "500 12px/1.4 system-ui,sans-serif", "box-shadow": "0 4px 14px rgba(0,0,0,.3)",
+      "border-left": `3px solid ${ORANGE}`, "overflow-wrap": "anywhere",
+    });
+    box.textContent = text;
+    const fade = play(box, [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none", offset: 0.1 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }],
+      { duration: reduced ? 2000 : 2400, fill: "forwards" });
+    if (fade) fade.onfinish = () => box.remove(); else setTimeout(() => box.remove(), 2400);
+  }
+
   // Keep the overlay out of screenshots so Claude sees the real page.
   function hideFor(ms: number): void {
     hiddenUntil = performance.now() + ms;
@@ -215,5 +229,5 @@
     if (wrap) await nextPaint();
   }
 
-  window.__claudeOverlay = { wake, glide, ripple, drag, flashRegion, hideForScreenshot };
+  window.__claudeOverlay = { wake, glide, ripple, drag, flashRegion, toast, hideForScreenshot };
 })();
