@@ -1,11 +1,13 @@
-"use strict";
-const fs = require("node:fs");
-const { resolveFolders, localUrl } = require("./local-paths");
+import fs from "node:fs";
+import { resolveFolders, localUrl } from "./local-paths";
+import type { Forwarder } from "./link";
 
-const isDirectory = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const isDirectory = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-async function openLocal(link, args) {
-  const info = await link.forward("local_info", {});
+interface LocalInfo { enabled: boolean; folders: unknown; port: number; key: string }
+
+export async function openLocal(link: Forwarder, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const info = (await link.forward("local_info", {})) as LocalInfo;
   if (!info.enabled) {
     throw new Error("Local folders are switched off. In Firefox, click the Claude for Firefox icon and tick 'Local folders'. Then open the add-on's Options page and list the folders Claude may use.");
   }
@@ -13,8 +15,8 @@ async function openLocal(link, args) {
   if (!folders.some(Boolean)) throw new Error("No folders are approved yet. In Firefox, open the Claude for Firefox add-on's Options page and list the folders Claude may use under Local folders.");
   if (isDirectory(String(args.path))) throw new Error("path must be a file (for example a .html page), not a folder.");
   let url = localUrl(args.path, folders, info);
-  const params = args.params && typeof args.params === "object" ? args.params : {};
-  const q = [];
+  const params = args.params && typeof args.params === "object" ? (args.params as Record<string, unknown>) : {};
+  const q: string[] = [];
   for (const [name, value] of Object.entries(params)) {
     if (!/^[A-Za-z0-9_.-]{1,40}$/.test(name)) throw new Error(`Bad parameter name: ${name}`);
     const v = String(value);
@@ -24,8 +26,6 @@ async function openLocal(link, args) {
     q.push(`${encodeURIComponent(name)}=${encodeURIComponent(out)}`);
   }
   if (q.length) url += `?${q.join("&")}`;
-  const tab = await link.forward("tab_open", { url });
+  const tab = (await link.forward("tab_open", { url })) as Record<string, unknown>;
   return { ...tab, opened: args.path };
 }
-
-module.exports = { openLocal };

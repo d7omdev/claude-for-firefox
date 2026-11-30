@@ -1,11 +1,10 @@
-"use strict";
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-const DIR_NAME = "claude-for-firefox";
+export const DIR_NAME = "claude-for-firefox";
 
-function appDir() {
+export function appDir(): string {
   if (process.env.CLAUDE_FOR_FIREFOX_HOME) return path.resolve(process.env.CLAUDE_FOR_FIREFOX_HOME);
   const home = os.homedir();
   if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), DIR_NAME);
@@ -21,9 +20,11 @@ const MOZ_FORKS = [
   { name: "Waterfox", dir: "waterfox", mac: "Waterfox" },
 ];
 
+export interface ManifestTarget { name: string; dir: string }
+
 // Where the native messaging manifest goes: [{ name, dir }]. Firefox always; forks only when their profile folder
 // exists (or with `all`, for uninstall). On Windows the manifest stays in the app folder and the registry points at it.
-function manifestTargets({ all = false, appFolder = appDir() } = {}) {
+export function manifestTargets({ all = false, appFolder = appDir() }: { all?: boolean; appFolder?: string } = {}): ManifestTarget[] {
   if (process.env.CLAUDE_FOR_FIREFOX_MOZ_DIR) return [{ name: "Firefox", dir: path.resolve(process.env.CLAUDE_FOR_FIREFOX_MOZ_DIR) }];
   if (process.platform === "win32") return [{ name: "Firefox", dir: appFolder }];
   const home = os.homedir();
@@ -38,20 +39,18 @@ function manifestTargets({ all = false, appFolder = appDir() } = {}) {
 }
 
 // Refuses to touch a folder that isn't ours. The env override is the only way around, for tests.
-function checkAppDir(dir) {
+export function checkAppDir(dir: string): void {
   if (path.basename(dir) !== DIR_NAME && !process.env.CLAUDE_FOR_FIREFOX_HOME) throw new Error(`Refusing to use ${dir}: expected a folder named ${DIR_NAME}.`);
 }
 
-const tokenFile = (dir = appDir()) => path.join(dir, "bridge-token");
+export const tokenFile = (dir: string = appDir()): string => path.join(dir, "bridge-token");
 
-function readToken(dir = appDir()) {
+export function readToken(dir: string = appDir()): string | null {
   try { return fs.readFileSync(tokenFile(dir), "utf8").trim() || null; } catch { return null; }
 }
 
 // Unix socket path, or on Windows the named pipe recorded at install time. Throws if Windows has no pipe-name yet.
-function endpoint(dir = appDir()) {
+export function endpoint(dir: string = appDir()): string {
   if (process.platform !== "win32") return path.join(dir, "bridge.sock");
   return fs.readFileSync(path.join(dir, "pipe-name"), "utf8").trim();
 }
-
-module.exports = { DIR_NAME, appDir, manifestTargets, checkAppDir, tokenFile, readToken, endpoint };

@@ -1,8 +1,9 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert");
-const { normalizeWebUrl, sameMajorMinor } = require("../lib/util");
-const { checkArgs, TOOL_MAP } = require("../lib/tools");
+import test from "node:test";
+import assert from "node:assert";
+import { normalizeWebUrl, sameMajorMinor } from "../src/lib/util";
+import { checkArgs, TOOL_MAP } from "../src/lib/tools";
+
+const tool = (name: string) => TOOL_MAP.get(name)!;
 
 test("normalizeWebUrl accepts web addresses", () => {
   assert.strictEqual(normalizeWebUrl("https://example.com"), "https://example.com/");
@@ -27,8 +28,8 @@ test("sameMajorMinor compares only major.minor", () => {
 });
 
 test("checkArgs validates tool arguments", () => {
-  assert.strictEqual(checkArgs(TOOL_MAP.get("tab_open"), { url: "a.com" }), "");
-  assert.match(checkArgs(TOOL_MAP.get("tab_open"), {}), /required/);
-  assert.match(checkArgs(TOOL_MAP.get("click"), {}), /ref/);
-  assert.match(checkArgs(TOOL_MAP.get("wait"), { seconds: 99 }), /at most/);
+  assert.strictEqual(checkArgs(tool("tab_open"), { url: "a.com" }), "");
+  assert.match(checkArgs(tool("tab_open"), {}), /required/);
+  assert.match(checkArgs(tool("click"), {}), /ref/);
+  assert.match(checkArgs(tool("wait"), { seconds: 99 }), /at most/);
 });

@@ -1,13 +1,12 @@
-"use strict";
-const fs = require("node:fs");
-const net = require("node:net");
-const { VERSION, log } = require("./config");
-const { appDir, endpoint, readToken } = require("./paths");
-const { encode, createDecoder } = require("./frame");
-const { createRouter } = require("./router");
-const { createLocal } = require("./local");
+import fs from "node:fs";
+import net from "node:net";
+import { VERSION, log } from "./config";
+import { appDir, endpoint, readToken } from "./paths";
+import { encode, createDecoder } from "./frame";
+import { createRouter } from "./router";
+import { createLocal } from "./local";
 
-function nothingListening(target) {
+function nothingListening(target: string): Promise<boolean> {
   return new Promise((resolve) => {
     const probe = net.connect(target);
     probe.once("connect", () => { probe.destroy(); resolve(false); });
@@ -15,7 +14,7 @@ function nothingListening(target) {
   });
 }
 
-async function listen(server, dir) {
+async function listen(server: net.Server, dir: string): Promise<{ target: string; ino: number | null }> {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const target = endpoint(dir);
   const unixSocket = process.platform !== "win32";
@@ -26,27 +25,27 @@ async function listen(server, dir) {
       fs.unlinkSync(target); // stale socket from a crashed helper
     }
   }
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(target, resolve); });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(target, resolve); });
   if (unixSocket) fs.chmodSync(target, 0o600);
   return { target, ino: unixSocket ? fs.statSync(target).ino : null };
 }
 
-function runHost() {
+export function runHost(): void {
   const token = readToken(appDir());
   if (!token) log("No bridge token found; refusing MCP connections until the install command is run again.");
   const router = createRouter((msg) => process.stdout.write(encode(msg)), token);
   const local = createLocal((cmd, args) => router.ask(cmd, args));
   router.local.handle = local.info;
   const server = net.createServer((socket) => router.attach(socket));
-  let socketPath = null;
-  let socketIno = null;
+  let socketPath: string | null = null;
+  let socketIno: number | null = null;
 
-  function removeOwnSocket() {
+  function removeOwnSocket(): void {
     if (!socketPath || socketIno === null) return;
     try { if (fs.statSync(socketPath).ino === socketIno) fs.unlinkSync(socketPath); } catch {}
   }
 
-  function shutdown() {
+  function shutdown(): void {
     router.closeAll();
     local.close();
     server.close();
@@ -63,8 +62,6 @@ function runHost() {
 
   listen(server, appDir()).then(
     ({ target, ino }) => { socketPath = target; socketIno = ino; process.stdout.write(encode({ type: "ready", version: VERSION })); log(`Helper ${VERSION} ready.`); },
-    (e) => { log(`Couldn't start: ${e.message}`); process.exit(1); },
+    (e: Error) => { log(`Couldn't start: ${e.message}`); process.exit(1); },
   );
 }
-
-module.exports = { runHost };

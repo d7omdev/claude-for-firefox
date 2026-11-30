@@ -1,7 +1,7 @@
-"use strict";
-const { VERSION } = require("./config");
-const { TOOLS } = require("./tools");
-const { callTool } = require("./call");
+import { VERSION } from "./config";
+import { TOOLS } from "./tools";
+import { callTool } from "./call";
+import type { Forwarder } from "./link";
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS =
@@ -11,11 +11,14 @@ const INSTRUCTIONS =
   "sending messages, posting, deleting, or changing account settings. Password and payment fields can't be typed into; " +
   "ask the user to fill those in themselves.";
 
-const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
-const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
-const replyError = (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
+type Id = string | number | null;
+interface RpcMessage { id?: Id; method?: unknown; params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> } }
 
-async function handleMessage(link, msg) {
+const send = (msg: unknown): void => void process.stdout.write(`${JSON.stringify(msg)}\n`);
+const reply = (id: Id | undefined, result: unknown): void => send({ jsonrpc: "2.0", id, result });
+const replyError = (id: Id | undefined, code: number, message: string): void => send({ jsonrpc: "2.0", id, error: { code, message } });
+
+async function handleMessage(link: Forwarder, msg: RpcMessage): Promise<void> {
   if (!msg || typeof msg !== "object") return;
   const { id, method, params } = msg;
   const isRequest = id !== undefined && id !== null;
@@ -25,7 +28,7 @@ async function handleMessage(link, msg) {
       case "initialize": {
         const wanted = params && params.protocolVersion;
         return reply(id, {
-          protocolVersion: PROTOCOL_VERSIONS.includes(wanted) ? wanted : PROTOCOL_VERSIONS[0],
+          protocolVersion: PROTOCOL_VERSIONS.includes(wanted as string) ? wanted : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "firefox", title: "Claude for Firefox", version: VERSION },
           instructions: INSTRUCTIONS,
@@ -36,35 +39,35 @@ async function handleMessage(link, msg) {
       case "tools/list":
         return reply(id, { tools: TOOLS });
       case "tools/call":
-        return reply(id, await callTool(link, params && params.name, (params && params.arguments) || {}));
+        return reply(id, await callTool(link, params?.name as string, (params && params.arguments) || {}));
       default:
         if (method.startsWith("notifications/")) return;
         if (isRequest) replyError(id, -32601, `Method not found: ${method.length > 100 ? method.slice(0, 100) + "…" : method}`);
     }
   } catch (e) {
-    if (isRequest) replyError(id, -32603, e.message || String(e));
+    if (isRequest) replyError(id, -32603, (e as Error).message || String(e));
   }
 }
 
-function handleLine(link, line) {
-  let msg;
+function handleLine(link: Forwarder, line: string): void {
+  let msg: RpcMessage | RpcMessage[];
   try {
     msg = JSON.parse(line);
   } catch {
     replyError(null, -32700, "Parse error: each line must be one JSON-RPC message.");
     return;
   }
-  if (Array.isArray(msg)) msg.forEach((m) => handleMessage(link, m));
-  else handleMessage(link, msg);
+  if (Array.isArray(msg)) msg.forEach((m) => void handleMessage(link, m));
+  else void handleMessage(link, msg);
 }
 
 // Newline-delimited JSON-RPC 2.0 on stdin/stdout.
-function serveStdio(link) {
+export function serveStdio(link: Forwarder): void {
   let buf = "";
   process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => {
+  process.stdin.on("data", (chunk: string) => {
     buf += chunk;
-    let nl;
+    let nl: number;
     while ((nl = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
@@ -72,5 +75,3 @@ function serveStdio(link) {
     }
   });
 }
-
-module.exports = { serveStdio };

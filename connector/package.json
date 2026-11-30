@@ -3,11 +3,10 @@
   "version": "1.2.0",
   "description": "MCP server that lets Claude control Firefox through the Claude for Firefox add-on.",
   "bin": {
-    "claude-for-firefox": "index.js"
+    "claude-for-firefox": "dist/index.js"
   },
   "files": [
-    "index.js",
-    "lib/",
+    "dist/",
     "README.md",
     "LICENSE"
   ],
@@ -15,7 +14,13 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "rm -rf dist-test && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "typescript": "^5.9.0"
   },
   "license": "MIT",
   "repository": {

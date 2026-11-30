@@ -1,18 +1,17 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+import test, { type TestContext } from "node:test";
+import assert from "node:assert";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 
-const INDEX = path.join(__dirname, "..", "index.js");
+const INDEX = path.join(__dirname, "..", "..", "dist", "index.js");
 
-function sandbox(t) {
+function sandbox(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cff-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, CLAUDE_FOR_FIREFOX_HOME: path.join(root, "app"), CLAUDE_FOR_FIREFOX_MOZ_DIR: path.join(root, "moz") };
-  const run = (...args) => spawnSync(process.execPath, [INDEX, ...args], { env, encoding: "utf8" });
+  const run = (...args: string[]) => spawnSync(process.execPath, [INDEX, ...args], { env, encoding: "utf8" });
   return { root, env, run, home: env.CLAUDE_FOR_FIREFOX_HOME, manifest: path.join(root, "moz", "claude_for_firefox.json") };
 }
 
@@ -22,7 +21,7 @@ test("install writes the app copy, launcher and manifest", (t) => {
   assert.strictEqual(r.status, 0, r.stderr);
 
   const launcher = path.join(s.home, process.platform === "win32" ? "host.bat" : "host.sh");
-  const entry = path.join(s.home, "app", "index.js");
+  const entry = path.join(s.home, "app", "dist", "index.js");
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(s.manifest, "utf8")), {
     name: "claude_for_firefox",
     description: "Claude for Firefox",
@@ -30,7 +29,7 @@ test("install writes the app copy, launcher and manifest", (t) => {
     type: "stdio",
     allowed_extensions: ["claude-for-firefox@d7om.dev"],
   });
-  for (const f of ["index.js", "package.json", "LICENSE", "lib/host.js"]) assert.ok(fs.existsSync(path.join(s.home, "app", f)), f);
+  for (const f of ["dist/index.js", "package.json", "LICENSE", "dist/lib/host.js"]) assert.ok(fs.existsSync(path.join(s.home, "app", f)), f);
   if (process.platform !== "win32") {
     assert.ok(fs.statSync(launcher).mode & 0o100, "launcher is executable");
     assert.strictEqual(fs.statSync(s.home).mode & 0o777, 0o700);
@@ -53,7 +52,7 @@ test("install twice is fine and replaces the old copy", (t) => {
 test("the installed copy works", (t) => {
   const s = sandbox(t);
   s.run("install", "--no-claude");
-  const r = spawnSync(process.execPath, [path.join(s.home, "app", "index.js"), "--version"], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, [path.join(s.home, "app", "dist", "index.js"), "--version"], { encoding: "utf8" });
   assert.match(r.stdout, /^\d+\.\d+\.\d+\n$/);
 });
 
@@ -84,7 +83,7 @@ test("install writes a private token and uninstall removes only its own files", 
 
 test("install uses the default location under a fake HOME", (t) => {
   const s = sandbox(t);
-  const env = { ...s.env };
+  const env: NodeJS.ProcessEnv = { ...s.env };
   delete env.CLAUDE_FOR_FIREFOX_HOME;
   env.XDG_DATA_HOME = path.join(s.root, "xdg");
   const r = spawnSync(process.execPath, [INDEX, "install", "--no-claude"], { env: { ...env, HOME: s.root }, encoding: "utf8" });
@@ -96,9 +95,9 @@ test("forks get a manifest only when their profile folder exists", { skip: proce
   const s = sandbox(t);
   const home = path.join(s.root, "home");
   fs.mkdirSync(path.join(home, ".zen"), { recursive: true });
-  const env = { ...s.env, HOME: home };
+  const env: NodeJS.ProcessEnv = { ...s.env, HOME: home };
   delete env.CLAUDE_FOR_FIREFOX_MOZ_DIR;
-  const run = (...a) => spawnSync(process.execPath, [INDEX, ...a], { env, encoding: "utf8" });
+  const run = (...a: string[]) => spawnSync(process.execPath, [INDEX, ...a], { env, encoding: "utf8" });
   const r = run("install", "--no-claude");
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /Set up for: Firefox, Zen/);

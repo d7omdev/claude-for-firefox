@@ -1,9 +1,8 @@
-"use strict";
-const crypto = require("node:crypto");
+import crypto from "node:crypto";
 
 // Only plain web addresses may be opened. Other schemes (calculator:, ms-settings:, search-ms:, vscode:, file:,
 // view-source:, moz-extension:, data:, javascript:, UNC paths...) could hand off to other programs or privileged pages.
-function normalizeWebUrl(input) {
+export function normalizeWebUrl(input: unknown): string | null {
   const s = String(input || "").trim();
   if (!s || s.includes("\\") || s.startsWith("//") || /[\u0000- \u007f]/.test(s)) return null;
   let candidate = s;
@@ -12,25 +11,23 @@ function normalizeWebUrl(input) {
     if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[a-z0-9.-]+:\d+(\/|$)/i.test(s)) return null;
     candidate = `https://${s}`;
   }
-  let u;
+  let u: URL;
   try { u = new URL(candidate); } catch { return null; }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   if (u.username || u.password) return null; // user:pass@host addresses are a phishing pattern
   return u.href;
 }
 
-function sameMajorMinor(a, b) {
-  const head = (v) => String(v).split(".").slice(0, 2).map((n) => parseInt(n, 10));
+export function sameMajorMinor(a: string, b: string): boolean {
+  const head = (v: string) => String(v).split(".").slice(0, 2).map((n) => parseInt(n, 10));
   const [x, y] = [head(a), head(b)];
   return x.length === 2 && y.length === 2 && x.every((n, i) => Number.isInteger(n) && n === y[i]);
 }
 
-function safeEqual(a, b) {
+export function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-module.exports = { normalizeWebUrl, sameMajorMinor, safeEqual, sleep };
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

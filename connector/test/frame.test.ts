@@ -1,10 +1,9 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert");
-const { encode, createDecoder, MAX_TO_FIREFOX, MAX_FROM_FIREFOX } = require("../lib/frame");
+import test from "node:test";
+import assert from "node:assert";
+import { encode, createDecoder, MAX_TO_FIREFOX, MAX_FROM_FIREFOX } from "../src/lib/frame";
 
 const collect = () => {
-  const got = [];
+  const got: unknown[] = [];
   return { got, push: createDecoder((m) => got.push(m)) };
 };
 
@@ -36,8 +35,8 @@ test("decoder handles several frames in one chunk and a split in the middle", ()
 });
 
 test("decoder skips a frame that isn't JSON and keeps going", () => {
-  const bad = [];
-  const got = [];
+  const bad: unknown[] = [];
+  const got: unknown[] = [];
   const push = createDecoder((m) => got.push(m), (e) => bad.push(e));
   const junk = Buffer.from("nope");
   const header = Buffer.alloc(4);
@@ -48,7 +47,7 @@ test("decoder skips a frame that isn't JSON and keeps going", () => {
 });
 
 test("decoder stops at a frame declared larger than 64 MB", () => {
-  const got = [];
+  const got: unknown[] = [];
   let big = 0;
   const push = createDecoder((m) => got.push(m), () => {}, (n) => { big = n; });
   const header = Buffer.alloc(4);

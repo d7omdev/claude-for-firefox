@@ -1,18 +1,22 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const http = require("node:http");
-const net = require("node:net");
-const { spawn } = require("node:child_process");
-const { encode, createDecoder } = require("../lib/frame");
+import test, { type TestContext } from "node:test";
+import assert from "node:assert";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import net from "node:net";
+import { spawn } from "node:child_process";
+import { encode, createDecoder } from "../src/lib/frame";
 
-const INDEX = path.join(__dirname, "..", "index.js");
+const INDEX = path.join(__dirname, "..", "..", "dist", "index.js");
 const posix = process.platform !== "win32";
 
-function sandbox(t) {
+interface Msg { id?: number; cmd?: string; args?: { url?: string }; type?: string; [k: string]: unknown }
+type Answer = (msg: Msg) => Record<string, unknown> | null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Reply = { result: any; error?: unknown };
+
+function sandbox(t: TestContext) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "cff-e2e-"));
   const env = { ...process.env, CLAUDE_FOR_FIREFOX_HOME: home };
   fs.writeFileSync(path.join(home, "bridge-token"), "ab".repeat(32));
@@ -22,10 +26,10 @@ function sandbox(t) {
 }
 
 // Plays Firefox: speaks native messaging to `index.js host` and answers requests through `answer(msg)`.
-function fakeFirefox(t, env, answer) {
+function fakeFirefox(t: TestContext, env: NodeJS.ProcessEnv, answer: Answer) {
   const host = spawn(process.execPath, [INDEX, "host", "/some/manifest.json", "claude-for-firefox@d7om.dev"], { env, stdio: ["pipe", "pipe", "ignore"] });
-  const seen = [];
-  host.stdout.on("data", createDecoder((msg) => {
+  const seen: Msg[] = [];
+  host.stdout.on("data", createDecoder((msg: Msg) => {
     if (msg.id == null) return;
     seen.push(msg);
     const body = answer(msg);
@@ -36,15 +40,15 @@ function fakeFirefox(t, env, answer) {
   return { host, seen };
 }
 
-function mcpClient(t, env) {
+function mcpClient(t: TestContext, env: NodeJS.ProcessEnv) {
   const child = spawn(process.execPath, [INDEX], { env, stdio: ["pipe", "pipe", "ignore"] });
   t.after(() => child.kill());
-  const replies = new Map();
+  const replies = new Map<number, (m: Reply) => void>();
   let buf = "";
   child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (d) => {
+  child.stdout.on("data", (d: string) => {
     buf += d;
-    let nl;
+    let nl: number;
     while ((nl = buf.indexOf("\n")) >= 0) {
       const msg = JSON.parse(buf.slice(0, nl));
       buf = buf.slice(nl + 1);
@@ -52,7 +56,7 @@ function mcpClient(t, env) {
     }
   });
   let n = 0;
-  return (method, params = {}) => new Promise((resolve, reject) => {
+  return (method: string, params: unknown = {}) => new Promise<Reply>((resolve, reject) => {
     const id = ++n;
     const timer = setTimeout(() => reject(new Error(`no reply to ${method}`)), 8000);
     replies.set(id, (m) => { clearTimeout(timer); resolve(m); });
@@ -60,13 +64,13 @@ function mcpClient(t, env) {
   });
 }
 
-const waitFor = async (fn, ms = 5000) => {
+const waitFor = async (fn: () => boolean | Promise<boolean>, ms = 5000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 50)); }
   throw new Error("timed out");
 };
-const socketPath = (home) => (posix ? path.join(home, "bridge.sock") : fs.readFileSync(path.join(home, "pipe-name"), "utf8").trim());
-const textOf = (r) => r.result.content[0].text;
+const socketPath = (home: string) => (posix ? path.join(home, "bridge.sock") : fs.readFileSync(path.join(home, "pipe-name"), "utf8").trim());
+const textOf = (r: Reply): string => r.result.content[0].text;
 const INIT = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } };
 
 test("without a host, tools explain how to get connected", async (t) => {
@@ -128,7 +132,7 @@ test("open_local serves approved files only", async (t) => {
   fs.writeFileSync(path.join(site, "index.html"), "<h1>hi</h1>");
   fakeFirefox(t, env, (m) => {
     if (m.cmd === "local_config") return { ok: true, result: { enabled: true, folders: [site] } };
-    if (m.cmd === "tab_open") return { ok: true, result: { tabId: 9, url: m.args.url } };
+    if (m.cmd === "tab_open") return { ok: true, result: { tabId: 9, url: m.args!.url } };
     return { ok: false, error: "unexpected" };
   });
   await waitFor(() => fs.existsSync(socketPath(home)));
@@ -138,7 +142,7 @@ test("open_local serves approved files only", async (t) => {
   const opened = JSON.parse(textOf(await rpc("tools/call", { name: "open_local", arguments: { path: path.join(site, "index.html") } })));
   assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\/local\/[0-9a-f]{32}\/0\/index\.html$/);
 
-  const get = (url, headers = {}) => new Promise((resolve, reject) => {
+  const get = (url: string, headers: http.OutgoingHttpHeaders = {}) => new Promise<{ code: number | undefined; body: string }>((resolve, reject) => {
     http.get(url, { headers }, (res) => { let b = ""; res.on("data", (d) => (b += d)); res.on("end", () => resolve({ code: res.statusCode, body: b })); }).on("error", reject);
   });
   assert.deepStrictEqual(await get(opened.url), { code: 200, body: "<h1>hi</h1>" });
@@ -150,7 +154,7 @@ test("open_local serves approved files only", async (t) => {
   assert.strictEqual(outside.result.isError, true);
 });
 
-function rawClient(home, lines) {
+function rawClient(home: string, lines: unknown[]): Promise<string> {
   return new Promise((resolve) => {
     const s = net.connect(socketPath(home));
     let got = "";

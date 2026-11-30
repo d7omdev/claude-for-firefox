@@ -1,14 +1,14 @@
-"use strict";
-const { VERSION } = require("./config");
-const { NOT_CONNECTED } = require("./messages");
-const { sameMajorMinor } = require("./util");
+import { VERSION } from "./config";
+import { NOT_CONNECTED } from "./messages";
+import { sameMajorMinor } from "./util";
+import type { Forwarder } from "./link";
 
-async function connectionStatus(link) {
-  let host;
+export async function connectionStatus(link: Forwarder) {
+  let host: { addon_version?: string };
   try {
-    host = await link.forward("connection_status", {});
+    host = (await link.forward("connection_status", {})) as { addon_version?: string };
   } catch (e) {
-    return { bridge_version: VERSION, connected: false, addon_version: null, addon_up_to_date: null, advice: e.message || NOT_CONNECTED };
+    return { bridge_version: VERSION, connected: false, addon_version: null, addon_up_to_date: null, advice: (e as Error).message || NOT_CONNECTED };
   }
   const addonVersion = host.addon_version || "unknown";
   const matches = sameMajorMinor(addonVersion, VERSION);
@@ -19,5 +19,3 @@ async function connectionStatus(link) {
       "To update the helper, run `npx claude-for-firefox@latest install` and restart Claude.";
   return { bridge_version: VERSION, connected: true, addon_version: addonVersion, addon_up_to_date: matches, advice };
 }
-
-module.exports = { connectionStatus };

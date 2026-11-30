@@ -36,7 +36,7 @@ The install command prints the exact settings for your computer. They look like 
   "mcpServers": {
     "firefox": {
       "command": "/path/to/node",
-      "args": ["/path/to/claude-for-firefox/app/index.js"]
+      "args": ["/path/to/claude-for-firefox/app/dist/index.js"]
     }
   }
 }
