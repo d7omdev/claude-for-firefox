@@ -108,7 +108,7 @@ export async function runBatch(link: Forwarder, actions: Action[], run: RunStep,
       if (name !== "tab_select") {
         // The pin follows the page that was asked for. A redirect elsewhere ends the batch instead of moving the pin.
         const wanted = isHistoryStep(args.url) ? pin.origin : originOf(normalizeWebUrl(args.url));
-        if (landed === undefined || landed !== wanted) {
+        if (landed === undefined || (landed !== wanted && !isHttpsUpgrade(wanted, landed))) {
           const there = landed ?? "a page that isn't an ordinary website";
           content.push({ type: "text", text: `${label} Error: the tab ended up on ${there}${wanted ? ` instead of ${wanted}` : ""}. Stopped so later steps don't act on a site that wasn't asked for. Look at the tab, then continue.` });
           return stop(i);
@@ -119,4 +119,9 @@ export async function runBatch(link: Forwarder, actions: Action[], run: RunStep,
   }
   content.push({ type: "text", text: `batch done: ${total} step${total > 1 ? "s" : ""}` });
   return { content };
+}
+
+// http://site → https://site is the same site being secured, so it shouldn't stop a batch; the reverse still does.
+export function isHttpsUpgrade(wanted: string | undefined, landed: string): boolean {
+  return wanted !== undefined && wanted.startsWith("http://") && landed === `https://${wanted.slice("http://".length)}`;
 }

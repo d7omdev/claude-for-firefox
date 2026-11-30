@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import { callTool, forgetOrigins } from "../src/lib/call";
-import { runBatch } from "../src/lib/batch";
+import { runBatch, isHttpsUpgrade } from "../src/lib/batch";
 import { FORWARDED_CMDS, TOOL_MAP } from "../src/lib/tools";
 import type { Forwarder } from "../src/lib/link";
 import type { ToolResult } from "../src/lib/results";
@@ -219,4 +219,12 @@ test("tabs_list results pin explicit tabIds", async () => {
   await callTool(link, "key", { keys: "Enter", tabId: 3 });
   assert.strictEqual(calls[1]!.args._expectHost, "http://localhost:3000");
   forgetOrigins();
+});
+
+test("http to https on the same site is an upgrade, other changes are not", () => {
+  assert.equal(isHttpsUpgrade("http://github.com", "https://github.com"), true);
+  assert.equal(isHttpsUpgrade("https://github.com", "http://github.com"), false);
+  assert.equal(isHttpsUpgrade("http://github.com", "https://evil.com"), false);
+  assert.equal(isHttpsUpgrade("http://github.com:8080", "https://github.com"), false);
+  assert.equal(isHttpsUpgrade(undefined, "https://github.com"), false);
 });
