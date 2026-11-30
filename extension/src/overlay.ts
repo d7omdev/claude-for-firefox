@@ -5,6 +5,7 @@
   if (window.__claudeOverlay) return;
 
   const IDLE_MS = 6000;
+  const BAR_PRESS_GAP_MS = 1000;
   const MAX_MOVE_MS = 1100;
   const ORANGE = "#D97757";
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -239,8 +240,11 @@
     barButton.setAttribute("type", "button");
     barButton.tabIndex = 0;
     barButton.addEventListener("mousedown", (e) => e.preventDefault());
+    // Stop turns this same button into Resume, so a double-click would undo itself without the gap.
+    let lastPress = 0;
     barButton.addEventListener("click", (e) => {
-      if (!e.isTrusted) return;
+      if (!e.isTrusted || e.timeStamp - lastPress < BAR_PRESS_GAP_MS) return;
+      lastPress = e.timeStamp;
       browser.runtime.sendMessage({ type: "control", action: stopped ? "resume" : "stop" }).catch(() => {});
     });
     return bar;

@@ -35,7 +35,7 @@ function fakeFirefox(t: TestContext, env: NodeJS.ProcessEnv, answer: Answer) {
     const body = answer(msg);
     if (body) host.stdin.write(encode({ id: msg.id, ...body }));
   }));
-  host.stdin.write(encode({ type: "hello", version: "1.7.0" }));
+  host.stdin.write(encode({ type: "hello", version: "1.7.1" }));
   t.after(() => host.kill());
   return { host, seen };
 }
@@ -77,7 +77,7 @@ test("without a host, tools explain how to get connected", async (t) => {
   const { env } = sandbox(t);
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
-  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.7.0" });
+  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.7.1" });
   assert.strictEqual((await rpc("tools/list")).result.tools.length, 25);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
@@ -112,7 +112,7 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
   assert.match(textOf(failing), /no tab_close/);
 
   const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
-  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.7.0", connected: true, addon_version: "1.7.0", addon_up_to_date: true, stopped: false, advice: undefined });
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.7.1", connected: true, addon_version: "1.7.1", addon_up_to_date: true, stopped: false, advice: undefined });
 });
 
 test("Stop: the helper refuses at once, fails in-flight calls, reports it, and Resume clears it", async (t) => {
@@ -166,7 +166,7 @@ test("a helper told Stop is on at hello (add-on reconnect) starts stopped", asyn
   const { env, home } = sandbox(t);
   const host = spawn(process.execPath, [INDEX, "host", "/some/manifest.json", "claude-for-firefox@d7om.dev"], { env, stdio: ["pipe", "pipe", "ignore"] });
   t.after(() => host.kill());
-  host.stdin.write(encode({ type: "hello", version: "1.7.0", stopped: true }));
+  host.stdin.write(encode({ type: "hello", version: "1.7.1", stopped: true }));
   await waitFor(() => fs.existsSync(socketPath(home)));
   const rpc = mcpClient(t, env);
   await rpc("initialize", INIT);
