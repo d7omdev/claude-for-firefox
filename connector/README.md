@@ -56,6 +56,7 @@ The install command prints the exact settings for your computer. They look like 
 | `resize_window` | Resize the Firefox window that holds a tab; reports the real window and viewport size. |
 | `open_local` | Open a file from a folder you approved. |
 | `wait` | Wait up to 10 seconds. |
+| `batch` | Run up to 20 of the tools above in order, stopping at the first error (at most 4 screenshot or zoom steps, 60 s of wait). All steps are checked before any runs; steps stay on one tab unless one opens, selects or navigates, and input steps stop if the site changes. |
 
 Input tools stop with an error if the tab moves to another site while the cursor is on its way, so nothing lands on a page Claude did not choose.
 

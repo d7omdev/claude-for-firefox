@@ -22,7 +22,7 @@ test("normalizeWebUrl refuses everything else", () => {
 
 test("sameMajorMinor compares only major.minor", () => {
   assert.ok(sameMajorMinor("1.2.0", "1.2.9"));
-  assert.ok(!sameMajorMinor("1.2.0", "1.3.0"));
+  assert.ok(!sameMajorMinor("1.2.0", "1.4.0"));
   assert.ok(!sameMajorMinor("2.2.0", "1.2.0"));
   assert.ok(!sameMajorMinor("unknown", "1.2.0"));
 });

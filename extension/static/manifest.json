@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Claude for Firefox",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Lets Claude (Claude Code and other MCP clients) control this browser through a small local helper, with a visible agent cursor. Unofficial; not affiliated with Anthropic or Mozilla.",
   "browser_specific_settings": {
     "gecko": {
