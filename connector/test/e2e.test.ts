@@ -35,7 +35,7 @@ function fakeFirefox(t: TestContext, env: NodeJS.ProcessEnv, answer: Answer) {
     const body = answer(msg);
     if (body) host.stdin.write(encode({ id: msg.id, ...body }));
   }));
-  host.stdin.write(encode({ type: "hello", version: "1.5.0" }));
+  host.stdin.write(encode({ type: "hello", version: "1.6.0" }));
   t.after(() => host.kill());
   return { host, seen };
 }
@@ -77,7 +77,7 @@ test("without a host, tools explain how to get connected", async (t) => {
   const { env } = sandbox(t);
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
-  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.5.0" });
+  assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.6.0" });
   assert.strictEqual((await rpc("tools/list")).result.tools.length, 25);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
@@ -112,7 +112,7 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
   assert.match(textOf(failing), /no tab_close/);
 
   const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
-  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.5.0", connected: true, addon_version: "1.5.0", addon_up_to_date: true, advice: undefined });
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.6.0", connected: true, addon_version: "1.6.0", addon_up_to_date: true, advice: undefined });
 });
 
 test("host exits and removes its socket when Firefox closes stdin", async (t) => {
