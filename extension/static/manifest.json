@@ -20,7 +20,8 @@
     "<all_urls>",
     "storage",
     "clipboardWrite",
-    "nativeMessaging"
+    "nativeMessaging",
+    "webRequest"
   ],
   "background": {
     "scripts": [

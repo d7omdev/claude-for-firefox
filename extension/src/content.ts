@@ -1,4 +1,6 @@
 /* Claude Firefox Bridge: content script, injected on demand. */
+import { uploadProblem, uploadSummary, type UploadFile } from "./lib/upload";
+
 (() => {
   if (window.__claudeBridgeLoaded) return;
   window.__claudeBridgeLoaded = true;
@@ -519,6 +521,23 @@
     throw new Error(`form_input supports select, checkbox and radio; got ${roleOf(el)}. Use type for text fields.`);
   }
 
+  function fileInput(ref: string, count: number): HTMLInputElement {
+    const el = byRef(ref) as HTMLInputElement;
+    const problem = uploadProblem({ tag: el.tagName, type: (el.type || "").toLowerCase(), disabled: el.disabled, multiple: el.multiple }, count);
+    if (problem) throw new Error(problem);
+    return el;
+  }
+
+  // The files are built with the page's own constructors, so the page sees ordinary File objects, as after a real pick.
+  function setFiles({ ref, files }: { ref: string; files: UploadFile[] }): string {
+    const el = fileInput(ref, files.length);
+    const dt = new window.DataTransfer();
+    for (const f of files) dt.items.add(new window.File([f.bytes], f.name, { type: f.type }));
+    el.files = dt.files;
+    for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+    return uploadSummary(nameOf(el), files);
+  }
+
   function refPoint(ref: string): { x: number; y: number } {
     const el = byRef(ref);
     el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
@@ -633,6 +652,7 @@
       return act("type", type, a, a.ref != null ? refPoint(a.ref) : el && el !== document.body ? center(el) : null);
     },
     form_input: (a: Parameters<typeof form_input>[0] & Guarded) => act("form_input", form_input, a, refPoint(a.ref), { rippleAt: true }),
+    file_upload: (a: Parameters<typeof setFiles>[0] & Guarded) => { fileInput(a.ref, a.files.length); return act("file_upload", setFiles, a, refPoint(a.ref), { rippleAt: true }); },
     scroll: (a: Parameters<typeof scroll>[0] & Guarded) => act("scroll", scroll, a, a.x != null && a.y != null ? { x: a.x, y: a.y } : null),
     key: (a: { keys: string } & Guarded) => act("key", key, a, null),
   };

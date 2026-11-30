@@ -1,5 +1,7 @@
 /* Claude for Firefox: background page. Talks to the local helper through native messaging and runs its commands. */
 import type { AuditEntry, BridgeStatus, HostProblem } from "./setup";
+import { createNetworkLog, statusProblem, type NetEvent, type NetworkQuery } from "./lib/network";
+import { loadUploads } from "./lib/upload";
 import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
 
 const HOST_NAME = "claude_for_firefox";
@@ -134,6 +136,7 @@ browser.storage.onChanged.addListener(async (changes, area) => {
   await loadSettings();
   if (!("enabled" in changes)) return;
   await syncHooks();
+  syncNetwork();
   disconnect();
   backoff = 1000;
   if (enabled) connect();
@@ -153,6 +156,26 @@ async function syncHooks(): Promise<void> {
     hooksRegistration = null;
     await r.unregister();
   }
+}
+
+// ---------------- network log ----------------
+// Non-blocking listeners that ask for no headers, so cookies and Authorization values are never seen.
+const netLog = createNetworkLog();
+const netFilter = { urls: ["<all_urls>"] };
+interface NetEventApi { hasListener(h: unknown): boolean; addListener(h: unknown, filter: typeof netFilter): void; removeListener(h: unknown): void }
+const netListeners = [
+  [browser.webRequest.onBeforeRequest, netLog.before],
+  [browser.webRequest.onBeforeRedirect, netLog.redirect],
+  [browser.webRequest.onCompleted, netLog.complete],
+  [browser.webRequest.onErrorOccurred, netLog.error],
+] as unknown as [NetEventApi, (d: NetEvent) => void][];
+
+function syncNetwork(): void {
+  for (const [event, handler] of netListeners) {
+    if (enabled && !event.hasListener(handler)) event.addListener(handler, netFilter);
+    else if (!enabled && event.hasListener(handler)) event.removeListener(handler);
+  }
+  if (!enabled) netLog.clear();
 }
 
 const agentActive = new Map<number, number>();
@@ -183,7 +206,7 @@ function withDialogs(tabId: number | undefined, result: unknown): unknown {
   return result;
 }
 
-browser.tabs.onRemoved.addListener((id) => { agentActive.delete(id); dialogQueue.delete(id); });
+browser.tabs.onRemoved.addListener((id) => { agentActive.delete(id); dialogQueue.delete(id); netLog.remove(id); });
 
 // ---------------- audit log ----------------
 let auditChain: Promise<void> = Promise.resolve();
@@ -273,7 +296,7 @@ async function ensureContent(tab: browser.tabs.Tab): Promise<void> {
 }
 
 // Commands that deliver input to the page. The page re-checks the host right before acting.
-const INPUT_CMDS: ReadonlySet<string> = new Set(["click", "type", "key", "form_input", "scroll", "hover", "drag"]);
+const INPUT_CMDS: ReadonlySet<string> = new Set(["click", "type", "key", "form_input", "scroll", "hover", "drag", "file_upload"]);
 
 function hostOf(url: string | undefined): string | undefined {
   try { return url ? new URL(url).hostname : undefined; } catch { return undefined; }
@@ -428,6 +451,21 @@ const commands: Record<string, Command> = {
     return text;
   },
 
+  async read_network_requests({ tabId, clear, ...query }) {
+    const tab = await pageTab(tabId);
+    const q = query as NetworkQuery;
+    const problem = q.status ? statusProblem(q.status) : "";
+    if (problem) throw new Error(problem);
+    const text = netLog.read(idOf(tab), tab.url ?? "", q);
+    if (clear) netLog.clear(idOf(tab));
+    return text;
+  },
+
+  async file_upload(args) {
+    const files = await loadUploads(args.files);
+    return (await content(args.tabId, "file_upload", { ...args, files })).result;
+  },
+
   // Local folders: off unless the user turns them on, and only the folders the user typed into Options.
   async local_config() {
     const { localEnabled = false, localFolders = [] } = (await browser.storage.local.get(["localEnabled", "localFolders"])) as { localEnabled?: boolean; localFolders?: string[] };
@@ -444,6 +482,7 @@ function summarize(cmd: string, args: CmdArgs, result: unknown): string {
   const a = { ...args };
   if (typeof a.text === "string") a.text = `(${a.text.length} characters)`; // never store what was typed
   delete a._expectHost;
+  if (Array.isArray(a.files)) a.files = a.files.map((f: { name?: string; size?: number }) => `${f.name} (${f.size} bytes)`); // names and sizes only, never addresses or contents
   let s = JSON.stringify(a);
   if (s === "{}") s = "";
   if (cmd === "zoom" && result) s += ` → ${(result as { outWidth: number }).outWidth}x${(result as { outHeight: number }).outHeight}`;
@@ -509,6 +548,7 @@ browser.runtime.onInstalled.addListener(({ reason }) => {
 (async () => {
   await loadSettings();
   await syncHooks().catch(() => {});
+  syncNetwork();
   setBadge();
   connect();
 })();
