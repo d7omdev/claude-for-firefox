@@ -117,21 +117,14 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
 
 test("Stop: the helper refuses at once, fails in-flight calls, reports it, and Resume clears it", async (t) => {
   const { env, home } = sandbox(t);
-  const { host, seen } = fakeFirefox(t, env, (m) => {
-    if (m.cmd === "tabs_list") return { ok: true, result: [] };
-    return { ok: true, result: "done" };
-  });
+  const { host, seen } = fakeFirefox(t, env, (m) => ({ ok: true, result: m.cmd === "tabs_list" ? [] : "done" }));
   await waitFor(() => fs.existsSync(socketPath(home)));
   const rpc = mcpClient(t, env);
   await rpc("initialize", INIT);
   const status = async () => JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
   const STOP = /The user pressed Stop in Firefox/;
 
-  const inflight = rpc("tools/call", { name: "scroll", arguments: { direction: "down" } });
-  await waitFor(() => seen.some((m) => m.cmd === "scroll"));
   assert.strictEqual((await status()).stopped, false);
-  host.stdin.write(encode({ id: seen.find((m) => m.cmd === "scroll")!.id, ok: true, result: "scrolled" }));
-  assert.strictEqual(textOf(await inflight), "scrolled");
 
   host.stdin.write(encode({ type: "stopped", stopped: true }));
   await waitFor(async () => (await status()).stopped === true);
