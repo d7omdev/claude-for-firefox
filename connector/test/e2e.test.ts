@@ -112,7 +112,73 @@ test("MCP servers reach the add-on through the host, concurrently", async (t) =>
   assert.match(textOf(failing), /no tab_close/);
 
   const status = JSON.parse(textOf(await a("tools/call", { name: "connection_status", arguments: {} })));
-  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.7.0", connected: true, addon_version: "1.6.2", addon_up_to_date: true, advice: undefined });
+  assert.deepStrictEqual({ ...status, advice: undefined }, { bridge_version: "1.7.0", connected: true, addon_version: "1.7.0", addon_up_to_date: true, stopped: false, advice: undefined });
+});
+
+test("Stop: the helper refuses at once, fails in-flight calls, reports it, and Resume clears it", async (t) => {
+  const { env, home } = sandbox(t);
+  const { host, seen } = fakeFirefox(t, env, (m) => {
+    if (m.cmd === "tabs_list") return { ok: true, result: [] };
+    return { ok: true, result: "done" };
+  });
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+  const status = async () => JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
+  const STOP = /The user pressed Stop in Firefox/;
+
+  const inflight = rpc("tools/call", { name: "scroll", arguments: { direction: "down" } });
+  await waitFor(() => seen.some((m) => m.cmd === "scroll"));
+  assert.strictEqual((await status()).stopped, false);
+  host.stdin.write(encode({ id: seen.find((m) => m.cmd === "scroll")!.id, ok: true, result: "scrolled" }));
+  assert.strictEqual(textOf(await inflight), "scrolled");
+
+  host.stdin.write(encode({ type: "stopped", stopped: true }));
+  await waitFor(async () => (await status()).stopped === true);
+  const s = await status();
+  assert.match(s.advice, STOP);
+
+  const before = seen.length;
+  for (const name of ["screenshot", "tab_open"]) {
+    const r = await rpc("tools/call", { name, arguments: name === "tab_open" ? { url: "https://example.com" } : {} });
+    assert.strictEqual(r.result.isError, true);
+    assert.match(textOf(r), STOP);
+  }
+  const batch = await rpc("tools/call", { name: "batch", arguments: { actions: [{ tool: "key", args: { keys: "a" } }] } });
+  assert.strictEqual(batch.result.isError, true);
+  assert.match(textOf(batch), STOP);
+  assert.strictEqual(seen.length, before, "nothing reached Firefox");
+  assert.strictEqual((await rpc("tools/call", { name: "tabs_list", arguments: {} })).result.isError, undefined);
+
+  host.stdin.write(encode({ type: "stopped", stopped: false }));
+  await waitFor(async () => (await status()).stopped === false);
+  assert.strictEqual(textOf(await rpc("tools/call", { name: "scroll", arguments: { direction: "down" } })), "done");
+});
+
+test("Stop: a call already waiting on Firefox fails the moment Stop is pressed", async (t) => {
+  const { env, home } = sandbox(t);
+  const { host, seen } = fakeFirefox(t, env, () => null);
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+  const pending = rpc("tools/call", { name: "scroll", arguments: { direction: "down" } });
+  await waitFor(() => seen.some((m) => m.cmd === "scroll"));
+  host.stdin.write(encode({ type: "stopped", stopped: true }));
+  const r = await pending;
+  assert.strictEqual(r.result.isError, true);
+  assert.match(textOf(r), /The user pressed Stop in Firefox/);
+});
+
+test("a helper told Stop is on at hello (add-on reconnect) starts stopped", async (t) => {
+  const { env, home } = sandbox(t);
+  const host = spawn(process.execPath, [INDEX, "host", "/some/manifest.json", "claude-for-firefox@d7om.dev"], { env, stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => host.kill());
+  host.stdin.write(encode({ type: "hello", version: "1.7.0", stopped: true }));
+  await waitFor(() => fs.existsSync(socketPath(home)));
+  const rpc = mcpClient(t, env);
+  await rpc("initialize", INIT);
+  const r = await rpc("tools/call", { name: "screenshot", arguments: {} });
+  assert.match(textOf(r), /The user pressed Stop in Firefox/);
 });
 
 test("host exits and removes its socket when Firefox closes stdin", async (t) => {

@@ -228,3 +228,26 @@ test("http to https on the same site is an upgrade, other changes are not", () =
   assert.equal(isHttpsUpgrade("http://github.com:8080", "https://github.com"), false);
   assert.equal(isHttpsUpgrade(undefined, "https://github.com"), false);
 });
+
+test("a Stop error mid-batch ends the batch at that step with the user's message", async () => {
+  const STOPPED = "The user pressed Stop in Firefox. Ask them how to continue; they can press Resume on the page or in the toolbar popup.";
+  let n = 0;
+  const { link, calls } = fakeLink((cmd) => {
+    if (cmd === "key" && ++n === 2) throw new Error(STOPPED);
+    return "ok";
+  });
+  const r = await batch(link, [{ tool: "key", args: { keys: "a" } }, { tool: "key", args: { keys: "b" } }, { tool: "key", args: { keys: "c" } }]);
+  assert.strictEqual(r.isError, true);
+  const t = texts(r);
+  assert.ok(t.some((x) => x.includes(STOPPED)));
+  assert.match(t.at(-1)!, /batch stopped at step 2 of 3; 1 later step was not run/);
+  assert.strictEqual(calls.filter((c) => c.cmd === "key").length, 2);
+});
+
+test("a single call refused for Stop surfaces the message as a tool error", async () => {
+  const STOPPED = "The user pressed Stop in Firefox. Ask them how to continue; they can press Resume on the page or in the toolbar popup.";
+  const { link } = fakeLink(() => { throw new Error(STOPPED); });
+  const r = await callTool(link, "scroll", { direction: "down" });
+  assert.strictEqual(r.isError, true);
+  assert.strictEqual(texts(r)[0], `Error: ${STOPPED}`);
+});

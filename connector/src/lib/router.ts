@@ -3,13 +3,14 @@ import type net from "node:net";
 import { log, MAX_LINE } from "./config";
 import { FORWARDED_CMDS } from "./tools";
 import { safeEqual } from "./util";
-import { REINSTALL } from "./messages";
+import { REINSTALL, STOPPED, ALLOWED_WHILE_STOPPED } from "./messages";
 
 const ADDON_TIMEOUT_MS = 35_000;
 
 type Body = { ok: true; result: unknown } | { ok: false; error: string };
 
 interface PendingEntry {
+  cmd: string;
   client: net.Socket | null | undefined;
   clientId: unknown;
   resolve?: (body: Body) => void;
@@ -33,6 +34,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
   const local: { handle: (() => Promise<unknown>) | null } = { handle: null };
   let nextId = crypto.randomBytes(4).readUInt32LE(0);
   let addonVersion: string | null = null;
+  let stopped = false;
 
   function settle(hostId: number, body: Body): void {
     const p = pending.get(hostId);
@@ -45,7 +47,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
 
   function ask(cmd: string, args: Record<string, unknown>, client?: net.Socket | null, clientId?: unknown): Promise<unknown> | null {
     const id = nextId++;
-    const entry: PendingEntry = { client, clientId };
+    const entry: PendingEntry = { cmd, client, clientId };
     const promise = client ? null : new Promise<Body>((resolve) => { entry.resolve = resolve; });
     entry.timer = setTimeout(() => settle(id, { ok: false, error: `Firefox didn't answer "${cmd}" in time.` }), ADDON_TIMEOUT_MS);
     pending.set(id, entry);
@@ -58,7 +60,7 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
   }
 
   const OWN: Record<string, () => Promise<unknown>> = {
-    connection_status: async () => ({ connected: true, addon_version: addonVersion || "unknown" }),
+    connection_status: async () => ({ connected: true, addon_version: addonVersion || "unknown", stopped }),
     local_info: async () => local.handle!(),
   };
 
@@ -68,6 +70,10 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
     const own = Object.hasOwn(OWN, cmd) ? OWN[cmd]! : null;
     if (!own && !FORWARDED_CMDS.has(cmd)) {
       if (!client.destroyed) client.write(`${JSON.stringify({ id: msg.id, ok: false, error: `Command not allowed: ${cmd.slice(0, 50)}` })}\n`);
+      return;
+    }
+    if (!own && stopped && !ALLOWED_WHILE_STOPPED.has(cmd)) {
+      if (!client.destroyed) client.write(`${JSON.stringify({ id: msg.id, ok: false, error: STOPPED })}\n`);
       return;
     }
     if (!own) return void ask(cmd, msg.args || {}, client, msg.id);
@@ -126,13 +132,22 @@ export function createRouter(sendToAddon: (msg: unknown) => void, token: string 
     });
   }
 
-  function fromAddon(msg: { type?: string; version?: unknown; id?: number | null; ok?: boolean; result?: unknown; error?: string } | null): void {
+  function fromAddon(msg: { type?: string; version?: unknown; stopped?: unknown; id?: number | null; ok?: boolean; result?: unknown; error?: string } | null): void {
     if (!msg || typeof msg !== "object") return;
-    if (msg.type === "hello") { addonVersion = String(msg.version || "unknown").slice(0, 32); return; }
+    if (msg.type === "hello") { addonVersion = String(msg.version || "unknown").slice(0, 32); setStopped(msg.stopped === true); return; }
+    if (msg.type === "stopped") { setStopped(msg.stopped === true); return; }
     if (msg.id != null) settle(msg.id, msg.ok ? { ok: true, result: msg.result } : { ok: false, error: msg.error || "Firefox reported an error without details." });
   }
 
+  // In-flight commands fail at once instead of finishing what the user just stopped.
+  function setStopped(on: boolean): void {
+    stopped = on;
+    if (!on) return;
+    for (const [id, p] of [...pending]) if (!ALLOWED_WHILE_STOPPED.has(p.cmd)) settle(id, { ok: false, error: STOPPED });
+  }
+
   function closeAll(): void {
+    stopped = false;
     for (const id of [...pending.keys()]) settle(id, { ok: false, error: "Firefox disconnected before answering." });
     for (const c of clients) c.destroy();
   }
