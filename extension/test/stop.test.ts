@@ -3,7 +3,7 @@ import { STOPPED_MESSAGE, applyStopAction, barMode, isStopAction, stopRefusal } 
 
 test("while stopped everything but read-only status is refused", () => {
   for (const cmd of ["click", "navigate", "screenshot", "read_page", "tab_open", "batch", "local_config"]) expect(stopRefusal(true, cmd)).toBe(STOPPED_MESSAGE);
-  for (const cmd of ["tabs_list", "connection_status"]) expect(stopRefusal(true, cmd)).toBeNull();
+  for (const cmd of ["tabs_list", "containers_list", "connection_status"]) expect(stopRefusal(true, cmd)).toBeNull();
   expect(stopRefusal(false, "click")).toBeNull();
 });
 

@@ -73,7 +73,18 @@ test("clients cannot pass the internal host guard argument", () => {
 });
 
 test("new tools are forwarded to the add-on", () => {
-  for (const n of ["hover", "drag", "zoom", "resize_window"]) assert.ok(FORWARDED_CMDS.has(n), n);
+  for (const n of ["hover", "drag", "zoom", "resize_window", "containers_list"]) assert.ok(FORWARDED_CMDS.has(n), n);
+});
+
+test("tab_open takes an optional container and new_window; containers_list is read-only", () => {
+  const t = tool("tab_open");
+  assert.strictEqual(checkArgs(t, { url: "https://a.test" }), "");
+  assert.strictEqual(checkArgs(t, { url: "https://a.test", container: "Personal", new_window: true }), "");
+  assert.match(checkArgs(t, { url: "https://a.test", container: 3 }), /'container' must be string/);
+  assert.match(checkArgs(t, { url: "https://a.test", new_window: "yes" }), /'new_window' must be boolean/);
+  assert.match(checkArgs(t, { container: "Personal" }), /'url' is required/);
+  assert.strictEqual(tool("containers_list").annotations.readOnlyHint, true);
+  assert.strictEqual(checkArgs(tool("containers_list"), {}), "");
 });
 
 test("zoomResult returns an image then a description", () => {

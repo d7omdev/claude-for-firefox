@@ -6,6 +6,7 @@ import { originOf } from "./lib/origin";
 import { createApprovals } from "./lib/approval";
 import { ACTING_ON_TAB, createPrompter, refusalFor } from "./lib/ask";
 import { STOPPED_MESSAGE, applyStopAction, isStopAction, stopRefusal } from "./lib/stop";
+import { containerName, pickContainer, type ContainerInfo } from "./lib/containers";
 import { ACTIVE_WINDOW_MS, QUEUE_MAX, MESSAGE_MAX, TOAST_GAP_MS, DEFAULT_DIALOG_MODE, createReportLimiter, dialogLine, isDialogMode, type DialogKind, type DialogMode, type DialogReport } from "./lib/dialog";
 
 const HOST_NAME = "claude_for_firefox";
@@ -504,13 +505,30 @@ function sendToPage(tab: browser.tabs.Tab, cmd: string, args: unknown): void {
   browser.tabs.sendMessage(idOf(tab), { __claude: true, cmd, args }, { frameId: 0 }).catch(() => {});
 }
 
+// The user's containers; empty when containers are switched off (query throws, or returns false on old Firefox).
+async function containers(): Promise<ContainerInfo[]> {
+  try {
+    const list = (await browser.contextualIdentities.query({})) as browser.contextualIdentities.ContextualIdentity[] | false;
+    return list ? list.map((c) => ({ cookieStoreId: c.cookieStoreId, name: c.name, color: c.color, icon: c.icon })) : [];
+  } catch {
+    return [];
+  }
+}
+
 // ---------------- commands ----------------
 type Command = (args: CmdArgs) => Promise<unknown>;
 
 const commands: Record<string, Command> = {
   async tabs_list() {
-    const tabs = await browser.tabs.query({});
-    return tabs.map((t) => ({ tabId: t.id, title: t.title, url: t.url, active: t.active, windowId: t.windowId, ...(askBeforeActing ? { claudeMayAct: t.id !== undefined && approvals.check(t.id, t.url) } : {}) }));
+    const [tabs, boxes] = await Promise.all([browser.tabs.query({}), containers()]);
+    return tabs.map((t) => {
+      const container = containerName(boxes, t.cookieStoreId);
+      return { tabId: t.id, title: t.title, url: t.url, active: t.active, windowId: t.windowId, ...(container ? { container } : {}), ...(askBeforeActing ? { claudeMayAct: t.id !== undefined && approvals.check(t.id, t.url) } : {}) };
+    });
+  },
+
+  async containers_list() {
+    return (await containers()).map(({ name, color, icon, cookieStoreId }) => ({ name, color, icon, cookieStoreId }));
   },
 
   async tab_host({ tabId }) {
@@ -518,9 +536,19 @@ const commands: Record<string, Command> = {
     return { tabId: idOf(tab), origin: originOf(tab.url) ?? null };
   },
 
-  async tab_open({ url }) {
+  async tab_open({ url, container, new_window }) {
     const safe = webUrlOrThrow(url);
-    const t = await browser.tabs.create({ url: safe, active: true });
+    const box = typeof container === "string" && container.trim() ? pickContainer(await containers(), container) : undefined;
+    const store = box ? { cookieStoreId: box.cookieStoreId } : {};
+    let t: browser.tabs.Tab;
+    if (new_window === true) {
+      const win = await browser.windows.create({ url: safe, focused: true, ...store });
+      const first = win.tabs?.[0];
+      if (!first) throw new Error("Firefox opened the window but reported no tab in it.");
+      t = first;
+    } else {
+      t = await browser.tabs.create({ url: safe, active: true, ...store });
+    }
     const id = idOf(t);
     approvals.grant(id, t.url, true);
     armFollow(id);
@@ -529,7 +557,12 @@ const commands: Record<string, Command> = {
     const timedOut = await waitForComplete(id);
     const now = await browser.tabs.get(id);
     endFollow(id, now.url);
-    return { tabId: id, url: now.url, title: now.title, ...(timedOut ? { note: "load not complete after 15 s" } : {}) };
+    const boxName = box ? containerName(await containers(), now.cookieStoreId) : undefined;
+    return {
+      tabId: id, url: now.url, title: now.title, windowId: now.windowId,
+      ...(boxName ? { container: boxName } : {}), ...(new_window === true ? { newWindow: true } : {}),
+      ...(timedOut ? { note: "load not complete after 15 s" } : {}),
+    };
   },
 
   async tab_select({ tabId }) {
@@ -670,7 +703,7 @@ function summarize(cmd: string, args: CmdArgs, result: unknown): string {
 // Only commands that act on the page keep the dialog-answering window open; reads don't.
 const ACTING_CMDS: ReadonlySet<string> = new Set([...INPUT_CMDS, "navigate", "tab_open"]);
 
-const NO_TAB_CMDS: ReadonlySet<string> = new Set(["tabs_list", "tab_host", "local_config", "tab_open", "tab_close"]);
+const NO_TAB_CMDS: ReadonlySet<string> = new Set(["tabs_list", "containers_list", "tab_host", "local_config", "tab_open", "tab_close"]);
 
 async function handleRequest(msg: { id: number; cmd: string; args?: CmdArgs }): Promise<void> {
   const { id, cmd, args = {} } = msg;
