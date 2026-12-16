@@ -80,7 +80,7 @@ Claude can always **read** your tabs. To **act** in a tab you opened, it needs y
 
 ### Containers and windows
 
-`tab_open` can open a tab in one of your containers, with that container's sign-ins, and in a new window instead of the one you're using. Ask something like *"Open my Personal container in a new window and check my GitHub notifications."* `containers_list` shows the containers you have, and `tabs_list` shows which container each tab is in.
+`tab_open` can open a tab in one of your containers, with that container's sign-ins, and in a new window instead of the one you're using. Ask something like *"Open my Personal container in a new window and check my GitHub notifications."* `containers_list` shows the containers you have, and `tabs_list` shows which container each tab is in. A new window can get a title prefix such as `[Claude] `, so your window manager can match it, for example a Hyprland rule `windowrule = float, title:^\[Claude\]`. Add-ons can't set a window's class or app id.
 
 Clicks and typing are simulated inside the page, so CSS-only hover menus don't open, and a few sites ignore simulated input.
 

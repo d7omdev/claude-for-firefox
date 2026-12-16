@@ -536,13 +536,16 @@ const commands: Record<string, Command> = {
     return { tabId: idOf(tab), origin: originOf(tab.url) ?? null };
   },
 
-  async tab_open({ url, container, new_window }) {
+  async tab_open({ url, container, new_window, window_title }) {
     const safe = webUrlOrThrow(url);
+    const preface = typeof window_title === "string" ? window_title.replace(/[\r\n]+/g, " ").slice(0, 60) : "";
+    if (preface && new_window !== true) throw new Error("window_title only works together with new_window: true.");
     const box = typeof container === "string" && container.trim() ? pickContainer(await containers(), container) : undefined;
     const store = box ? { cookieStoreId: box.cookieStoreId } : {};
     let t: browser.tabs.Tab;
     if (new_window === true) {
-      const win = await browser.windows.create({ url: safe, focused: true, ...store });
+      // titlePreface goes before the page title, so window managers can match the window (e.g. a Hyprland windowrule on title).
+      const win = await browser.windows.create({ url: safe, focused: true, ...store, ...(preface ? { titlePreface: preface } : {}) });
       // The new tab is the window's active one. Not tabs[0]: browsers that sync tabs across windows (Zen) put the user's
       // own tabs first, and granting those would let Claude act in a tab the user opened.
       const [active] = await browser.tabs.query({ windowId: win.id, active: true });

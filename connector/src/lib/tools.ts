@@ -57,6 +57,7 @@ const RAW_TOOLS: Tool[] = [
       url: { type: "string", description: "The full web address (URL) to open" },
       container: { type: "string", description: "Container name from containers_list (case-insensitive), or its cookieStoreId. 'default' means no container. Defaults to Firefox's default for new tabs." },
       new_window: { type: "boolean", description: "Open the tab in a new window. Defaults to false." },
+      window_title: { type: "string", description: "Only with new_window: text put before the page title in the window's title bar, for example '[Claude] ', so the user's window manager can recognise the window. At most 60 characters." },
     }, ["url"]),
     annotations: hints(false, false, true),
   },

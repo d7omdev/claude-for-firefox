@@ -83,6 +83,8 @@ test("tab_open takes an optional container and new_window; containers_list is re
   assert.match(checkArgs(t, { url: "https://a.test", container: 3 }), /'container' must be string/);
   assert.match(checkArgs(t, { url: "https://a.test", new_window: "yes" }), /'new_window' must be boolean/);
   assert.match(checkArgs(t, { container: "Personal" }), /'url' is required/);
+  assert.strictEqual(checkArgs(t, { url: "https://a.test", new_window: true, window_title: "[Claude] " }), "");
+  assert.match(checkArgs(t, { url: "https://a.test", window_title: 1 }), /'window_title' must be string/);
   assert.strictEqual(tool("containers_list").annotations.readOnlyHint, true);
   assert.strictEqual(checkArgs(tool("containers_list"), {}), "");
 });
