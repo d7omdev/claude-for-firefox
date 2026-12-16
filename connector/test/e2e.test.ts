@@ -78,7 +78,7 @@ test("without a host, tools explain how to get connected", async (t) => {
   const rpc = mcpClient(t, env);
   const init = await rpc("initialize", INIT);
   assert.deepStrictEqual(init.result.serverInfo, { name: "firefox", title: "Claude for Firefox", version: "1.9.0" });
-  assert.strictEqual((await rpc("tools/list")).result.tools.length, 25);
+  assert.strictEqual((await rpc("tools/list")).result.tools.length, 26);
 
   const status = JSON.parse(textOf(await rpc("tools/call", { name: "connection_status", arguments: {} })));
   assert.strictEqual(status.connected, false);
