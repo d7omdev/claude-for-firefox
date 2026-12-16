@@ -543,9 +543,13 @@ const commands: Record<string, Command> = {
     let t: browser.tabs.Tab;
     if (new_window === true) {
       const win = await browser.windows.create({ url: safe, focused: true, ...store });
-      const first = win.tabs?.[0];
-      if (!first) throw new Error("Firefox opened the window but reported no tab in it.");
-      t = first;
+      // The new tab is the window's active one. Not tabs[0]: browsers that sync tabs across windows (Zen) put the user's
+      // own tabs first, and granting those would let Claude act in a tab the user opened.
+      const [active] = await browser.tabs.query({ windowId: win.id, active: true });
+      const only = win.tabs?.length === 1 ? win.tabs[0] : undefined;
+      const opened = active ?? only;
+      if (!opened) throw new Error("Firefox opened the window but didn't say which tab is new. Use tabs_list to find it.");
+      t = opened;
     } else {
       t = await browser.tabs.create({ url: safe, active: true, ...store });
     }
