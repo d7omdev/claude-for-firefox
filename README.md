@@ -70,13 +70,17 @@ Claude can always **read** your tabs. To **act** in a tab you opened, it needs y
 
 | | Tools |
 |---|---|
-| **Tabs** | `tabs_list`, `tab_open`, `tab_select`, `tab_close`, `navigate`, `resize_window` |
+| **Tabs** | `tabs_list`, `tab_open`, `tab_select`, `tab_close`, `navigate`, `resize_window`, `containers_list` |
 | **Read** | `screenshot`, `zoom` (sharp close-up of a region), `read_page`, `get_page_text`, `find` |
 | **Act** | `click`, `type`, `key`, `scroll`, `hover`, `drag`, `form_input`, `file_upload` |
 | **Debug** | `read_console_messages`, `read_network_requests` |
 | **Local files** | `open_local`: open a page from a folder you approved, such as a site you built |
 | **Speed** | `batch`: up to 20 of the above in one go, checked before any of them runs |
 | **Status** | `connection_status`, `wait` |
+
+### Containers and windows
+
+`tab_open` can open a tab in one of your containers, with that container's sign-ins, and in a new window instead of the one you're using. Ask something like *"Open my Personal container in a new window and check my GitHub notifications."* `containers_list` shows the containers you have, and `tabs_list` shows which container each tab is in. A new window can get a title prefix such as `[Claude] `, so your window manager can match it, for example a Hyprland rule `windowrule = float, title:^\[Claude\]`. Add-ons can't set a window's class or app id.
 
 Clicks and typing are simulated inside the page, so CSS-only hover menus don't open, and a few sites ignore simulated input.
 

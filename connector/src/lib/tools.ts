@@ -42,13 +42,23 @@ const RAW_TOOLS: Tool[] = [
   },
   {
     name: "tabs_list", title: "List tabs",
-    description: "List the open Firefox tabs: tabId, title, URL, whether each is active, and windowId. claudeMayAct says whether you may act in that tab without asking (tabs you opened). Reading any tab (screenshot, read_page, get_page_text, find, console, network) never needs permission.",
+    description: "List the open Firefox tabs: tabId, title, URL, whether each is active, windowId, and container (only for tabs in a container). claudeMayAct says whether you may act in that tab without asking (tabs you opened). Reading any tab (screenshot, read_page, get_page_text, find, console, network) never needs permission.",
+    inputSchema: obj({}), annotations: hints(true, false, false, true),
+  },
+  {
+    name: "containers_list", title: "List containers",
+    description: "List the user's Firefox containers (Personal, Work and so on): name, color, icon and cookieStoreId. Each container keeps its own sign-ins and cookies. Empty when containers are switched off.",
     inputSchema: obj({}), annotations: hints(true, false, false, true),
   },
   {
     name: "tab_open", title: "Open tab",
-    description: "Open a new tab at a URL, make it the active tab, and wait up to 15 s for it to load. Returns the new tabId. Tabs you open are yours to act in without asking; use this instead of taking over the user's existing tabs.",
-    inputSchema: obj({ url: { type: "string", description: "The full web address (URL) to open" } }, ["url"]),
+    description: "Open a new tab at a URL, make it the active tab, and wait up to 15 s for it to load. Returns the new tabId and windowId. Tabs you open are yours to act in without asking; use this instead of taking over the user's existing tabs. Pass container to open it in one of the user's containers (with that container's sign-ins), and new_window to open it in a new window instead of the focused one.",
+    inputSchema: obj({
+      url: { type: "string", description: "The full web address (URL) to open" },
+      container: { type: "string", description: "Container name from containers_list (case-insensitive), or its cookieStoreId. 'default' means no container. Defaults to Firefox's default for new tabs." },
+      new_window: { type: "boolean", description: "Open the tab in a new window. Defaults to false." },
+      window_title: { type: "string", description: "Only with new_window: text put before the page title in the window's title bar, for example '[Claude] ', so the user's window manager can recognise the window. At most 60 characters." },
+    }, ["url"]),
     annotations: hints(false, false, true),
   },
   {

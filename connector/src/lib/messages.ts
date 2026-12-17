@@ -9,4 +9,4 @@ export const ONLY_WEB = "Only normal web addresses (starting with http:// or htt
 export const STOPPED = "The user pressed Stop in Firefox. Ask them how to continue; they can press Resume on the page or in the toolbar popup.";
 
 // Read-only, so they still work while the user has Stop pressed.
-export const ALLOWED_WHILE_STOPPED: ReadonlySet<string> = new Set(["connection_status", "tabs_list"]);
+export const ALLOWED_WHILE_STOPPED: ReadonlySet<string> = new Set(["connection_status", "tabs_list", "containers_list"]);
